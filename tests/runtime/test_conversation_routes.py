@@ -61,7 +61,7 @@ async def test_send_message_passes_the_capability_to_the_turn(
 
     monkeypatch.setattr(conversations_router.service, "run_turn", fake_turn)
     monkeypatch.setattr(conversations_router, "delete_threads", no_history)
-    app.state.event_log = log
+    app.state.event_log, app.state.checkpointer = log, object()
     user = uuid.uuid4()
     response = await api_client.post(
         "/v1/conversations/thread-cap-1/messages",
