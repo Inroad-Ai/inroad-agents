@@ -89,3 +89,45 @@ async def test_empty_base_url_is_unavailable():
         await _client(lambda r: httpx.Response(200), base_url="").request(
             "GET", "/v1/x", scope="research:read"
         )
+
+
+def _counting(status_or_exc):
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            if isinstance(status_or_exc, int):
+                return httpx.Response(status_or_exc)
+            raise status_or_exc
+        return httpx.Response(200)
+
+    return handler, calls
+
+
+async def test_post_is_not_retried_after_502():
+    handler, calls = _counting(502)
+    response = await _client(handler).request("POST", "/v1/x", scope="plans:write")
+    assert (response.status_code, calls["n"]) == (502, 1)
+
+
+async def test_post_is_not_retried_after_read_timeout():
+    handler, calls = _counting(httpx.ReadTimeout("slow"))
+    with pytest.raises(ConnectorUnavailable):
+        await _client(handler).request("POST", "/v1/x", scope="plans:write")
+    assert calls["n"] == 1
+
+
+async def test_post_is_retried_after_503_or_connect_error():
+    for first in (503, httpx.ConnectError("refused")):
+        handler, calls = _counting(first)
+        response = await _client(handler).request("POST", "/v1/x", scope="plans:write")
+        assert (response.status_code, calls["n"]) == (200, 2)
+
+
+async def test_idempotent_post_is_retried_after_502():
+    handler, calls = _counting(502)
+    response = await _client(handler).request(
+        "POST", "/v1/x", scope="research:collect", idempotent=True
+    )
+    assert (response.status_code, calls["n"]) == (200, 2)

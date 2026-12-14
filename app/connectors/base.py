@@ -18,7 +18,12 @@ from tenacity import (
 
 from app.core.security.service_tokens import TokenProvider
 
+# A gateway error or a read timeout can arrive after the callee acted, so only
+# idempotent calls retry on them. 429, 503 and a failed connect mean the
+# request was never processed, so every call may retry on those.
 RETRY_STATUSES = frozenset({429, 502, 503, 504})
+NOT_PROCESSED_STATUSES = frozenset({429, 503})
+IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
 MAX_ATTEMPTS = 3
 
 
@@ -68,14 +73,21 @@ class ServiceClient:
         scope: str,
         json: Any = None,
         params: dict[str, Any] | None = None,
+        idempotent: bool | None = None,
     ) -> httpx.Response:
+        """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id)."""
         if not self._base_url:
             raise ConnectorUnavailable(f"{self._audience} is not configured")
+        safe = method.upper() in IDEMPOTENT_METHODS if idempotent is None else idempotent
+        retry_statuses = RETRY_STATUSES if safe else NOT_PROCESSED_STATUSES
+        retry_errors: tuple[type[Exception], ...] = (
+            (httpx.TransportError,) if safe else (httpx.ConnectError, httpx.ConnectTimeout)
+        )
         try:
             async for attempt in AsyncRetrying(
                 stop=stop_after_attempt(MAX_ATTEMPTS),
                 wait=self._wait,
-                retry=retry_if_exception_type((_Retryable, httpx.TransportError)),
+                retry=retry_if_exception_type((_Retryable, *retry_errors)),
             ):
                 with attempt:
                     token = await self._signer(audience=self._audience, scope=scope)
@@ -86,10 +98,10 @@ class ServiceClient:
                         params=params,
                         headers={"Authorization": f"Bearer {token}"},
                     )
-                    if response.status_code in RETRY_STATUSES:
+                    if response.status_code in retry_statuses:
                         raise _Retryable
                     return response
-        except RetryError:
+        except (RetryError, httpx.TransportError):
             pass
         raise ConnectorUnavailable(f"{self._audience} did not answer")
 
