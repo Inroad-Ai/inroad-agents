@@ -6,7 +6,7 @@ from typing import Any
 
 class FakeSourcing:
     def __init__(self) -> None:
-        self.jobs = [
+        self.jobs: list[dict[str, Any]] = [
             {
                 "domain": "acme.example",
                 "title": "Senior Backend Engineer",
@@ -22,7 +22,7 @@ class FakeSourcing:
                 "workplace_type": None,
             },
         ]
-        self.companies = [
+        self.companies: list[dict[str, Any]] = [
             {
                 "domain": "fintechzz.example",
                 "name": "Fintechzz",
