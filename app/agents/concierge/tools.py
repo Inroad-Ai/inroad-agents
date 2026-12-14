@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -54,6 +55,31 @@ def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+_EMPTY = {"hiring": False, "remote": False, "country": None}
+
+
+async def _widening(
+    search: Callable[[dict[str, Any]], Awaitable[list[dict[str, Any]]]],
+    filters: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Run the search; while it finds nothing, drop the set filters one at a
+    time in the order given. Returns the results and the filters dropped."""
+    current = dict(filters)
+    widened: list[str] = []
+    found = await search(current)
+    for name in filters:
+        if found or current[name] == _EMPTY[name]:
+            continue
+        current[name] = _EMPTY[name]
+        widened.append(name)
+        found = await search(current)
+    return found, widened
+
+
+def _clip(result: dict[str, Any]) -> str:
+    return json.dumps(result, default=str)[:6000]
+
+
 def build_tools(d: TurnDeps) -> list[BaseTool]:
     async def ask_approval(kind: str, payload: dict[str, Any], title: str, detail: str) -> str:
         approval_id = await approvals.create(d.redis, user_id=d.user_id, kind=kind, payload=payload)
@@ -74,29 +100,36 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
     async def search_companies(
         query: str, country: str | None = None, hiring_only: bool = False
     ) -> str:
-        """Search Inroad's company data by name, industry or description. country is a
-        two-letter code like GB or PK. hiring_only keeps companies with open roles."""
+        """Search Inroad's company data by name, industry, product or description.
+        Use short queries (one to three words, e.g. "payments", "dental software").
+        country is a two-letter code like GB or PK. hiring_only keeps companies
+        with open roles. If nothing matches, the filters are dropped one at a
+        time and `widened` says which were dropped."""
         async with d.emitter.tool(
             "search_companies", "Searching our company data", query
         ) as progress:
-            found = await d.tools.sourcing.search_companies(
-                q=query, country=country, hiring=hiring_only, limit=10
+            filters = {"hiring": hiring_only, "country": country}
+            found, widened = await _widening(
+                lambda f: d.tools.sourcing.search_companies(q=query, **f, limit=10), filters
             )
             progress.done(f"Found {len(found)} companies", sources=len(found))
         if found:
             await d.emitter.emit(
                 BlockEvent(block={"kind": "items", "items": _company_items(found)})
             )
-        return json.dumps(found)[:6000]
+        return _clip({"companies": found, "widened": widened})
 
     async def search_jobs(role: str, country: str | None = None, remote_only: bool = False) -> str:
-        """Search open job postings in Inroad's job index by role title."""
+        """Search open job postings in Inroad's job index by role title (e.g.
+        "data scientist"). If nothing matches, the filters are dropped one at a
+        time and `widened` says which were dropped."""
         async with d.emitter.tool("search_jobs", "Searching open roles", role) as progress:
-            found = await d.tools.sourcing.search_jobs(
-                q=role, country=country, remote=remote_only, limit=10
+            filters = {"remote": remote_only, "country": country}
+            found, widened = await _widening(
+                lambda f: d.tools.sourcing.search_jobs(q=role, **f, limit=10), filters
             )
             progress.done(f"Found {len(found)} open roles", sources=len(found))
-        return json.dumps(found, default=str)[:6000]
+        return _clip({"jobs": found, "widened": widened})
 
     async def get_company(domain: str) -> str:
         """Everything Inroad holds about one company by its domain: register

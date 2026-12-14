@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from datetime import date
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -16,7 +17,9 @@ from app.agents.concierge.tools import TurnDeps, build_tools
 from app.connectors.base import ConnectorUnavailable
 from app.context import builder
 from app.conversations import approvals
+from app.conversations import repository as conversations_repository
 from app.conversations.locks import thread_lock
+from app.conversations.summary import summarize
 from app.core.database import async_session_factory
 from app.core.deps import build_tools as build_connectors
 from app.core.logging import exception_fields
@@ -59,7 +62,9 @@ def stream_key(thread_id: str, turn_id: str) -> str:
     return f"turn:{thread_id}:{turn_id}"
 
 
-def _system_prompt(pack: builder.ContextPack, episodes: list[str]) -> str:
+def _system_prompt(
+    pack: builder.ContextPack, episodes: list[str], earlier: list[str] | None = None
+) -> str:
     goals = [
         {k: g.get(k) for k in ("id", "journey", "title", "status", "priority")} for g in pack.goals
     ]
@@ -69,7 +74,10 @@ def _system_prompt(pack: builder.ContextPack, episodes: list[str]) -> str:
         profile=json.dumps(pack.profile) or "none yet",
         facts=json.dumps([{k: f[k] for k in ("section", "key", "value")} for f in pack.facts])
         or "none yet",
-        episodes="\n".join(episodes) or "none yet",
+        episodes="\n".join(f"- {e}" for e in episodes) or "none yet",
+        earlier="\n".join(f"- {e}" for e in earlier or []) or "none yet",
+        saved=", ".join(sorted(pack.saved_domains)[:30]) or "none yet",
+        today=date.today().isoformat(),
     ).text
 
 
@@ -107,6 +115,9 @@ async def _run_turn(
             episodes = [
                 e.summary for e in await memory_repository.recent_episodes(db, user_id=user_id)
             ]
+            earlier = await conversations_repository.recent_summaries(
+                db, user_id=user_id, exclude_thread=thread_id
+            )
             choice = await resolve(user_id, AgentRole.CONCIERGE, connectors.keys)
             deps = TurnDeps(
                 user_id=user_id,
@@ -121,13 +132,14 @@ async def _run_turn(
                 build_tools(deps),
                 state.checkpointer,
                 emitter,
-                _system_prompt(pack, episodes),
+                _system_prompt(pack, episodes, earlier),
             )
-            await graph.ainvoke(
+            final = await graph.ainvoke(
                 {"messages": [HumanMessage(text)]},
                 {"configurable": {"thread_id": thread_id}, "recursion_limit": MAX_STEPS},
             )
-        await emitter.emit(TurnCompleted(usage={"model": f"{choice.provider}:{choice.model}"}))
+            await emitter.emit(TurnCompleted(usage={"model": f"{choice.provider}:{choice.model}"}))
+            await _remember_thread(db, connectors, user_id, thread_id, final["messages"])
     except LLMNotConfigured:
         await emitter.emit(ErrorEvent(code="llm_not_configured"))
     except Exception as exc:  # noqa: BLE001 - the person sees a generic error event
@@ -145,6 +157,23 @@ async def _run_turn(
         await emitter.emit(ErrorEvent(code=code))
     finally:
         await connectors.aclose()
+
+
+async def _remember_thread(
+    db: Any, connectors: Any, user_id: uuid.UUID, thread_id: str, messages: list[Any]
+) -> None:
+    """Keep a short summary of the thread for later chats. After the turn has
+    completed, so the person never waits on it; a failure only skips it."""
+    try:
+        reader = await resolve(user_id, AgentRole.READER, connectors.keys)
+        summary = await summarize(build_chat_model(reader), messages)
+        if summary:
+            await conversations_repository.set_summary(
+                db, user_id=user_id, thread_id=thread_id, summary=summary
+            )
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("turn.summary_failed", extra={"extra_fields": exception_fields(exc)})
 
 
 async def resume(

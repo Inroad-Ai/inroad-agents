@@ -58,3 +58,30 @@ async def list_for_user(db: AsyncSession, *, user_id: uuid.UUID) -> list[Convers
         .limit(50)
     )
     return list(rows)
+
+
+async def set_summary(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str, summary: str
+) -> None:
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.user_id == user_id, Conversation.thread_id == thread_id)
+        .values(summary=summary)
+    )
+
+
+async def recent_summaries(
+    db: AsyncSession, *, user_id: uuid.UUID, exclude_thread: str, limit: int = 5
+) -> list[str]:
+    """Summaries of the person's latest other threads, newest first."""
+    rows = await db.scalars(
+        select(Conversation.summary)
+        .where(
+            Conversation.user_id == user_id,
+            Conversation.thread_id != exclude_thread,
+            Conversation.summary.is_not(None),
+        )
+        .order_by(Conversation.updated_at.desc())
+        .limit(limit)
+    )
+    return [s for s in rows if s]
