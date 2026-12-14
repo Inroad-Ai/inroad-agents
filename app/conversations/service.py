@@ -36,8 +36,10 @@ from app.streaming.events import (
 logger = logging.getLogger(__name__)
 
 
-def stream_key(turn_id: str) -> str:
-    return f"turn:{turn_id}"
+def stream_key(thread_id: str, turn_id: str) -> str:
+    """A turn's stream is keyed by its thread too, so a replay authorised for
+    one thread can never read another thread's turn."""
+    return f"turn:{thread_id}:{turn_id}"
 
 
 def _system_prompt(pack: builder.ContextPack, episodes: list[str]) -> str:
@@ -57,7 +59,7 @@ def _system_prompt(pack: builder.ContextPack, episodes: list[str]) -> str:
 async def run_turn(
     state: Any, *, user_id: uuid.UUID, thread_id: str, turn_id: str, text: str
 ) -> None:
-    emitter = Emitter(state.event_log, stream_key(turn_id))
+    emitter = Emitter(state.event_log, stream_key(thread_id, turn_id))
     await emitter.emit(TurnStarted(turn_id=turn_id))
     connectors = build_connectors()
     try:
@@ -99,7 +101,7 @@ async def run_turn(
 async def resume(
     state: Any, *, user_id: uuid.UUID, thread_id: str, turn_id: str, approval_id: str, approve: bool
 ) -> None:
-    emitter = Emitter(state.event_log, stream_key(turn_id))
+    emitter = Emitter(state.event_log, stream_key(thread_id, turn_id))
     await emitter.emit(TurnStarted(turn_id=turn_id))
     connectors = build_connectors()
     try:

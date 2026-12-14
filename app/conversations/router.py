@@ -60,7 +60,7 @@ async def send_message(
             state, user_id=body.user_id, thread_id=thread_id, turn_id=turn_id, text=body.text
         )
     )
-    return sse_response(sse_stream(state.event_log, service.stream_key(turn_id), None))
+    return sse_response(sse_stream(state.event_log, service.stream_key(thread_id, turn_id), None))
 
 
 @router.get("/{thread_id}/turns/{turn_id}/events")
@@ -72,11 +72,13 @@ async def replay(
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    if not await repository.owned(db, user_id=user_id, thread_id=thread_id):
-        raise HTTPException(status_code=404, detail="Thread not found")
-    return sse_response(
-        sse_stream(request.app.state.event_log, service.stream_key(turn_id), last_event_id)
-    )
+    key = service.stream_key(thread_id, turn_id)
+    log = request.app.state.event_log
+    if not await repository.owned(db, user_id=user_id, thread_id=thread_id) or not (
+        await log.exists(key)
+    ):
+        raise HTTPException(status_code=404, detail="Turn not found")
+    return sse_response(sse_stream(log, key, last_event_id))
 
 
 @router.post("/{thread_id}/resume")
@@ -97,7 +99,7 @@ async def resume(
             approve=body.decision == "approve",
         )
     )
-    return sse_response(sse_stream(state.event_log, service.stream_key(turn_id), None))
+    return sse_response(sse_stream(state.event_log, service.stream_key(thread_id, turn_id), None))
 
 
 def _valid(thread_id: str) -> bool:
