@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,3 +86,24 @@ async def recent_summaries(
         .limit(limit)
     )
     return [s for s in rows if s]
+
+
+async def delete_thread(db: AsyncSession, *, user_id: uuid.UUID, thread_id: str) -> bool:
+    result = await db.execute(
+        delete(Conversation).where(
+            Conversation.user_id == user_id, Conversation.thread_id == thread_id
+        )
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def idle_since(db: AsyncSession, cutoff: datetime, limit: int = 500) -> list[str]:
+    """Threads of any user untouched since the cutoff: for the clean-up job only."""
+    rows = await db.scalars(
+        select(Conversation.thread_id).where(Conversation.updated_at < cutoff).limit(limit)
+    )
+    return list(rows)
+
+
+async def delete_threads(db: AsyncSession, thread_ids: list[str]) -> None:
+    await db.execute(delete(Conversation).where(Conversation.thread_id.in_(thread_ids)))

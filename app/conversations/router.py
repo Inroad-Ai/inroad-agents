@@ -4,12 +4,13 @@ import asyncio
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.conversations import repository, service
-from app.conversations.schemas import MessageIn, ResumeIn, ThreadList, ThreadOut
+from app.conversations.schemas import History, MessageIn, ResumeIn, ThreadList, ThreadOut
+from app.core.checkpointer import delete_threads
 from app.core.database import get_db
 from app.core.security.dependencies import caller_for
 from app.core.security.service_auth import ServiceScope
@@ -41,6 +42,33 @@ async def list_threads(
             ThreadOut(thread_id=r.thread_id, title=r.title, updated_at=r.updated_at) for r in rows
         ]
     )
+
+
+@router.get("/{thread_id}/messages", response_model=History)
+async def open_thread(
+    thread_id: str,
+    request: Request,
+    user_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> History:
+    if not await repository.owned(db, user_id=user_id, thread_id=thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found")
+    items = await service.history(request.app.state.checkpointer, thread_id)
+    return History.model_validate({"items": items})
+
+
+@router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_thread(
+    thread_id: str,
+    request: Request,
+    user_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    if not await repository.delete_thread(db, user_id=user_id, thread_id=thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found")
+    await delete_threads(request.app.state.checkpointer, [thread_id])
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{thread_id}/messages")

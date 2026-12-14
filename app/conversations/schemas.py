@@ -30,3 +30,12 @@ class ThreadOut(BaseModel):
 
 class ThreadList(BaseModel):
     items: list[ThreadOut]
+
+
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+
+
+class History(BaseModel):
+    items: list[HistoryMessage]

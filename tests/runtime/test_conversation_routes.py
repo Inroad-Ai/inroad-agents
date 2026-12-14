@@ -65,3 +65,66 @@ async def test_send_message_passes_the_capability_to_the_turn(
     )
     assert response.status_code == 200
     assert seen["capability"] == "cap-123"
+
+
+async def test_open_a_thread_shows_its_messages_without_tool_traffic(api_client, db_session):
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from app.conversations.service import build_graph_for_notes
+
+    owner = uuid.uuid4()
+    db_session.add(Conversation(user_id=owner, thread_id="thread-history", title="Fintech"))
+    await db_session.flush()
+    saver = InMemorySaver()
+    app.state.checkpointer = saver
+    graph = build_graph_for_notes(type("S", (), {"checkpointer": saver})())
+    await graph.aupdate_state(
+        {"configurable": {"thread_id": "thread-history"}},
+        {
+            "messages": [
+                HumanMessage("Find fintech companies"),
+                AIMessage("", tool_calls=[{"name": "search_companies", "args": {}, "id": "c1"}]),
+                ToolMessage("[...]", tool_call_id="c1"),
+                AIMessage("Here are three."),
+            ]
+        },
+    )
+
+    response = await api_client.get(
+        "/v1/conversations/thread-history/messages", params={"user_id": str(owner)}
+    )
+    assert response.json() == {
+        "items": [
+            {"role": "user", "text": "Find fintech companies"},
+            {"role": "assistant", "text": "Here are three."},
+        ]
+    }
+    stranger = await api_client.get(
+        "/v1/conversations/thread-history/messages", params={"user_id": str(uuid.uuid4())}
+    )
+    assert stranger.status_code == 404
+
+
+async def test_delete_a_thread_only_for_its_owner(api_client, db_session, monkeypatch):
+    from app.conversations import router as conversations_router
+
+    deleted: list[list[str]] = []
+
+    async def delete_threads(checkpointer, thread_ids):
+        deleted.append(list(thread_ids))
+
+    monkeypatch.setattr(conversations_router, "delete_threads", delete_threads)
+    app.state.checkpointer = object()
+    owner = uuid.uuid4()
+    db_session.add(Conversation(user_id=owner, thread_id="thread-delete", title="x"))
+    await db_session.flush()
+
+    other = await api_client.delete(
+        "/v1/conversations/thread-delete", params={"user_id": str(uuid.uuid4())}
+    )
+    assert other.status_code == 404
+    mine = await api_client.delete(
+        "/v1/conversations/thread-delete", params={"user_id": str(owner)}
+    )
+    assert mine.status_code == 204 and deleted == [["thread-delete"]]

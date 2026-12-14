@@ -25,6 +25,7 @@ from app.core.deps import build_tools as build_connectors
 from app.core.logging import exception_fields
 from app.llm.errors import key_rejected, rate_limited
 from app.llm.factory import build_chat_model
+from app.llm.output import text_of
 from app.llm.registry import LLMNotConfigured, resolve
 from app.llm.roles import AgentRole
 from app.memory import repository as memory_repository
@@ -301,3 +302,18 @@ async def _carry_out(
         )
         return "Started. Results will appear in your companies and in Today."
     return "Nothing to do."
+
+
+async def history(checkpointer: Any, thread_id: str) -> list[dict[str, str]]:
+    """The thread as the person saw it: their messages and the answers, not
+    the tool calls and results in between."""
+    saved = await checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
+    messages = saved.checkpoint["channel_values"].get("messages", []) if saved else []
+    out = []
+    for m in messages:
+        text = text_of(m).strip()
+        if isinstance(m, HumanMessage) and text:
+            out.append({"role": "user", "text": text})
+        elif isinstance(m, AIMessage) and text:
+            out.append({"role": "assistant", "text": text})
+    return out
