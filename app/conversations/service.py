@@ -232,12 +232,16 @@ async def _carry_out(
     if not approve:
         return "Okay, I left that as it was."
     if kind == "create_goal":
-        intent: dict[str, Any] = {}
-        if payload.get("details") and payload["journey"] == "founder":
-            intent = {"customer_types": [payload["details"]]}
+        # The goal's intent is filled from the profile (job seeker) or the product
+        # page (founder) in inroad-api; a chat line can't stand in for either.
         goal = await connectors.api.create_goal(
-            user_id, journey=payload["journey"], title=payload["title"], intent=intent
+            user_id, journey=payload["journey"], title=payload["title"], intent={}
         )
+        if payload["journey"] == "founder":
+            return (
+                f'Added the goal "{goal["title"]}". Fill in your product and who buys it '
+                "on the goal page, and I'll start looking."
+            )
         return f'Added the goal "{goal["title"]}".'
     if kind == "reorder_goals":
         await connectors.api.reorder_goals(user_id, payload["goal_ids"])

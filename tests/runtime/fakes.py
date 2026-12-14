@@ -95,5 +95,5 @@ class FakeApi:
     async def create_goal(
         self, user_id: uuid.UUID, *, journey: str, title: str, intent: dict[str, Any]
     ) -> dict[str, Any]:
-        self.created_goals.append({"journey": journey, "title": title})
+        self.created_goals.append({"journey": journey, "title": title, "intent": intent})
         return {"title": title}

@@ -157,3 +157,29 @@ def test_a_rejected_key_is_its_own_error_code():
 
     assert error_code_for(ConnectorUnavailable("x", status=409)) == "llm_user_key_rejected"
     assert error_code_for(RuntimeError("x")) == "turn_failed"
+
+
+async def test_an_approved_founder_goal_is_created_without_a_made_up_intent():
+    # inroad-api's founder intent needs typed customer types with signals; a
+    # chat line can't fill those, so the founder finishes them on the product page.
+    from app.conversations.service import _carry_out
+    from tests.runtime.fakes import FakeApi
+
+    class _Connectors:
+        api = FakeApi(uuid.uuid4())
+
+    connectors = _Connectors()
+    note = await _carry_out(
+        None,
+        None,
+        None,
+        connectors,
+        uuid.uuid4(),
+        "create_goal",
+        {"journey": "founder", "title": "Find clinics", "details": "dental clinics in Lahore"},
+        True,
+    )
+    assert connectors.api.created_goals == [
+        {"journey": "founder", "title": "Find clinics", "intent": {}}
+    ]
+    assert "product" in note.lower()
