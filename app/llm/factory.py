@@ -7,6 +7,8 @@ from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
+from langchain_core.runnables import Runnable
+from pydantic import BaseModel
 
 from app.core.settings import settings
 from app.llm.registry import ModelChoice
@@ -33,3 +35,20 @@ def build_chat_model(choice: ModelChoice) -> BaseChatModel:
     if choice.provider == "modelscope":
         kwargs["base_url"] = settings.modelscope_base_url
     return init_chat_model(choice.model, **kwargs)
+
+
+# How each provider returns a schema'd answer reliably. Gemini's function calls
+# send nested objects as JSON text; OpenAI's strict JSON schema refuses
+# free-form objects (our mission briefs), so its function calling is used.
+_STRUCTURED = {"gemini": "json_schema"}
+
+
+def structured_method(provider: str) -> str:
+    return _STRUCTURED.get(provider, "function_calling")
+
+
+def structured(choice: ModelChoice, schema: type[BaseModel]) -> Runnable[Any, Any]:
+    """A model that answers with `schema`, the right way for its provider."""
+    return build_chat_model(choice).with_structured_output(
+        schema, method=structured_method(choice.provider)
+    )

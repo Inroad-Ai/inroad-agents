@@ -13,7 +13,7 @@ from app.catalog.plan import InvalidPlan, PlanSpec, validate_plan
 from app.catalog.registry import describe
 from app.core.logging import exception_fields
 from app.journeys.playbooks import default_plan
-from app.llm.factory import build_chat_model
+from app.llm.factory import structured
 from app.llm.registry import KeyResolver, resolve
 from app.llm.roles import AgentRole
 from app.prompts.loader import load_prompt
@@ -38,9 +38,7 @@ async def make_plan(
             profile=json.dumps(profile)[:2000],
             default_plan=fallback.model_dump_json(),
         )
-        # Function calling, not strict JSON schema: briefs are free-form objects,
-        # which strict mode refuses. The validator checks every brief instead.
-        model = build_chat_model(choice).with_structured_output(PlanSpec, method="function_calling")
+        model = structured(choice, PlanSpec)
         planned = await model.ainvoke(prompt.text)
         plan = validate_plan(PlanSpec.model_validate(planned))
         logger.info(

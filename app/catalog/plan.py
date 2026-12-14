@@ -3,9 +3,10 @@ model-written plan passes before anything runs."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.catalog.registry import CATALOG
 
@@ -18,6 +19,17 @@ class MissionSpec(BaseModel):
     agent: str
     brief: dict[str, Any] = Field(default_factory=dict)
     after: list[str] = Field(default_factory=list)
+
+    @field_validator("brief", mode="before")
+    @classmethod
+    def _brief_from_json_text(cls, value: Any) -> Any:
+        # Some providers return a nested object as JSON text in tool calls.
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except ValueError:
+                return value
+        return value
 
 
 class PlanSpec(BaseModel):

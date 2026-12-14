@@ -51,3 +51,27 @@ def test_no_agent_reads_model_content_directly():
         and re.search(r"\b(chunk|message|msg|result|reply|full)\.content\b", path.read_text())
     ]
     assert offenders == []
+
+
+def test_a_brief_sent_as_a_json_string_is_read_as_an_object():
+    from app.catalog.plan import MissionSpec
+
+    mission = MissionSpec.model_validate(
+        {"id": "m1", "agent": "role_scout", "brief": '{"roles": ["Backend Engineer"]}'}
+    )
+    assert mission.brief == {"roles": ["Backend Engineer"]}
+
+
+@pytest.mark.parametrize(
+    ("provider", "method"),
+    [
+        ("gemini", "json_schema"),
+        ("openai", "function_calling"),
+        ("groq", "function_calling"),
+        ("modelscope", "function_calling"),
+    ],
+)
+def test_structured_output_mode_per_provider(provider, method):
+    from app.llm.factory import structured_method
+
+    assert structured_method(provider) == method

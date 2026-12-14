@@ -22,7 +22,10 @@ class _UserHasKey:
         )
 
 
-async def test_platform_default_is_openai_from_settings(monkeypatch):
+async def test_platform_default_comes_from_settings(monkeypatch):
+    monkeypatch.setattr(settings, "platform_llm_provider", "openai")
+    monkeypatch.setattr(settings, "platform_llm_model", "gpt-4o-mini")
+    monkeypatch.setattr(settings, "platform_model_concierge", "")
     monkeypatch.setattr(settings, "openai_api_key", SecretStr(SECRET))
     choice = await resolve(uuid.uuid4(), AgentRole.CONCIERGE, NoUserKeys())
     assert (choice.provider, choice.model, choice.source) == ("openai", "gpt-4o-mini", "platform")
