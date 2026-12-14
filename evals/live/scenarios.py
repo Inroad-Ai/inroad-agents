@@ -349,7 +349,8 @@ async def _score(result: dict[str, Any]) -> dict[str, Any]:
         )
         facts = await db.scalar(
             text(
-                "SELECT count(*) FROM agents.memory_facts WHERE user_id = :u AND status = 'confirmed'"
+                "SELECT count(*) FROM agents.memory_facts "
+                "WHERE user_id = :u AND status = 'confirmed'"
             ),
             {"u": u},
         )

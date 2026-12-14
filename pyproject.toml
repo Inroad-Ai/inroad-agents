@@ -50,4 +50,6 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "f
 [tool.mypy]
 python_version = "3.12"
 packages = ["app", "evals"]
+# evals/live runs inside inroad-api (it imports inroad-api code).
+exclude = ["evals/live/"]
 ignore_missing_imports = true
