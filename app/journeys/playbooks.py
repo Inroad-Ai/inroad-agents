@@ -67,9 +67,15 @@ def founder(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
         [product["category"]] if isinstance(product, dict) and product.get("category") else []
     )
     terms = _short(_type_names(intent.get("customer_types")) or category or [goal["title"]])
+    scout_brief: dict[str, Any] = {"terms": terms}
+    where = intent.get("where") or {}
+    countries = where.get("countries") or [] if isinstance(where, dict) else []
+    if where.get("scope") == "countries" and len(countries) == 1:
+        # Search takes one country; several are left to the planner (one scout each).
+        scout_brief["country"] = countries[0]
     return PlanSpec(
         missions=[
-            MissionSpec(id="m1", agent="customer_scout", brief={"terms": terms}),
+            MissionSpec(id="m1", agent="customer_scout", brief=scout_brief),
             MissionSpec(
                 id="m2", agent="fit_judge", brief={"terms": terms, "min_score": 50}, after=["m1"]
             ),

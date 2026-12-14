@@ -275,3 +275,27 @@ def test_fit_judge_must_judge_a_scout():
                 MissionSpec(id="m2", agent="fit_judge", brief={"terms": ["fintech"]}),
             )
         )
+
+
+def test_founder_plan_keeps_to_the_founders_country():
+    goal = {
+        "id": "g",
+        "journey": "founder",
+        "title": "Customers",
+        "intent": {
+            "customer_types": [
+                {
+                    "id": "t1",
+                    "kind": "company",
+                    "name": "Fintech",
+                    "description": "d",
+                    "signals": ["s"],
+                }
+            ],
+            "where": {"scope": "countries", "countries": ["GB"]},
+        },
+    }
+    plan = validate_plan(default_plan(goal, {}))
+    assert plan.missions[0].brief["country"] == "GB"
+    worldwide = {**goal, "intent": {**goal["intent"], "where": {"scope": "worldwide"}}}
+    assert "country" not in validate_plan(default_plan(worldwide, {})).missions[0].brief
