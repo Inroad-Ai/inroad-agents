@@ -1,0 +1,180 @@
+"""The Concierge's fixed tool list, built per turn. Every call is wrapped in a
+live tool event; anything that changes something only proposes it, and the
+person approves through the approval card."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from langchain_core.tools import BaseTool, StructuredTool
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.context.builder import ContextPack
+from app.conversations import approvals
+from app.core.deps import Tools
+from app.memory import repository as memory_repository
+from app.streaming.emitter import Emitter
+from app.streaming.events import ApprovalRequired, BlockEvent, MemoryProposed
+
+Section = Literal["identity", "story", "work", "offers", "constraints", "preferences", "private"]
+
+
+@dataclass
+class TurnDeps:
+    user_id: uuid.UUID
+    db: AsyncSession
+    redis: Redis
+    tools: Tools
+    pack: ContextPack
+    emitter: Emitter
+
+
+def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "title": c.get("name") or c["domain"],
+            "sub": " · ".join(
+                p
+                for p in (
+                    c.get("industry"),
+                    c.get("country"),
+                    f"{c['open_jobs']} open roles" if c.get("open_jobs") else None,
+                )
+                if p
+            )
+            or c["domain"],
+            "href": f"https://{c['domain']}",
+            "source": "inroad_data",
+        }
+        for c in companies
+    ]
+
+
+def build_tools(d: TurnDeps) -> list[BaseTool]:
+    async def ask_approval(kind: str, payload: dict[str, Any], title: str, detail: str) -> str:
+        approval_id = await approvals.create(d.redis, user_id=d.user_id, kind=kind, payload=payload)
+        await d.emitter.emit(
+            ApprovalRequired(
+                approval_id=approval_id,
+                block={
+                    "kind": "confirm",
+                    "approvalId": approval_id,
+                    "title": title,
+                    "detail": detail,
+                    "action": kind,
+                },
+            )
+        )
+        return f"Proposed. Waiting for the person to approve ({title})."
+
+    async def search_companies(
+        query: str, country: str | None = None, hiring_only: bool = False
+    ) -> str:
+        """Search Inroad's company data by name, industry or description. country is a
+        two-letter code like GB or PK. hiring_only keeps companies with open roles."""
+        async with d.emitter.tool(
+            "search_companies", "Searching our company data", query
+        ) as progress:
+            found = await d.tools.sourcing.search_companies(
+                q=query, country=country, hiring=hiring_only, limit=10
+            )
+            progress.done(f"Found {len(found)} companies", sources=len(found))
+        if found:
+            await d.emitter.emit(
+                BlockEvent(block={"kind": "items", "items": _company_items(found)})
+            )
+        return json.dumps(found)[:6000]
+
+    async def search_jobs(role: str, country: str | None = None, remote_only: bool = False) -> str:
+        """Search open job postings in Inroad's job index by role title."""
+        async with d.emitter.tool("search_jobs", "Searching open roles", role) as progress:
+            found = await d.tools.sourcing.search_jobs(
+                q=role, country=country, remote=remote_only, limit=10
+            )
+            progress.done(f"Found {len(found)} open roles", sources=len(found))
+        return json.dumps(found, default=str)[:6000]
+
+    async def get_company(domain: str) -> str:
+        """Everything Inroad holds about one company by its domain: register
+        records, open roles and recent signals."""
+        async with d.emitter.tool(
+            "get_company", "Reading what we hold on a company", domain
+        ) as progress:
+            record = await d.tools.sourcing.company(domain)
+            progress.done(
+                "Found it" if record else "Nothing held for that domain", sources=1 if record else 0
+            )
+        return json.dumps(record, default=str)[:6000] if record else "Nothing held for that domain."
+
+    async def propose_goal(
+        journey: Literal["job_seeker", "founder"], title: str, details: str = ""
+    ) -> str:
+        """Propose a new goal for the person (they approve it)."""
+        return await ask_approval(
+            "create_goal",
+            {"journey": journey, "title": title[:120], "details": details[:500]},
+            f"Add the goal: {title}",
+            details or journey.replace("_", " "),
+        )
+
+    async def propose_goal_order(goal_ids: list[str]) -> str:
+        """Propose a new priority order for the person's goals, first = most important."""
+        names = {str(g["id"]): g["title"] for g in d.pack.goals}
+        order = [names.get(g, g) for g in goal_ids]
+        return await ask_approval(
+            "reorder_goals",
+            {"goal_ids": goal_ids},
+            "Change your goal order",
+            " → ".join(order),
+        )
+
+    async def propose_memory(section: Section, key: str, value: str) -> str:
+        """Propose remembering a fact the person told you, for future sessions."""
+        fact = await memory_repository.propose(
+            d.db,
+            user_id=d.user_id,
+            section=section,
+            key=key[:80],
+            value=value[:500],
+            source_kind="ask_inroad",
+            source_ref=None,
+        )
+        await d.db.commit()
+        await d.emitter.emit(
+            MemoryProposed(
+                fact_id=str(fact.id), section=section, key=key, value=value, source="ask_inroad"
+            )
+        )
+        return await ask_approval(
+            "remember_fact", {"fact_id": str(fact.id)}, "Remember this?", f"{key}: {value}"
+        )
+
+    async def propose_start_work(goal_id: str) -> str:
+        """Propose starting the agent's work on one of the person's goals now
+        (find, check fit and save companies). They approve it."""
+        goal = d.pack.goal(goal_id)
+        if goal is None:
+            return "No goal with that id."
+        return await ask_approval(
+            "start_plan",
+            {"goal_id": goal_id},
+            f"Start work on: {goal['title']}",
+            "Search, check fit and save the best companies to this goal.",
+        )
+
+    return [
+        StructuredTool.from_function(coroutine=fn)
+        for fn in (
+            search_companies,
+            search_jobs,
+            get_company,
+            propose_goal,
+            propose_goal_order,
+            propose_memory,
+            propose_start_work,
+        )
+    ]

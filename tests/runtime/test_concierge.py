@@ -1,0 +1,118 @@
+"""An Ask Inroad turn: the model calls a tool over our data, every call shows
+as live events, the answer streams in, and the thread remembers the turn.
+Approvals are taken once, and only by their owner."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.checkpoint.memory import InMemorySaver
+
+from app.agents.concierge.graph import build_graph
+from app.agents.concierge.tools import TurnDeps, build_tools
+from app.context.builder import ContextPack
+from app.conversations import approvals
+from app.streaming.emitter import Emitter
+from tests.runtime.fakes import FakeApi, FakeSourcing
+
+
+class ScriptedModel(BaseChatModel):
+    script: list[AIMessage]
+    seen: list[list[BaseMessage]] = []
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> ScriptedModel:  # type: ignore[override]
+        return self
+
+    def _generate(
+        self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any
+    ) -> ChatResult:
+        self.seen.append(list(messages))
+        return ChatResult(generations=[ChatGeneration(message=self.script.pop(0))])
+
+
+class _Tools:
+    def __init__(self) -> None:
+        self.sourcing = FakeSourcing()
+        self.api = FakeApi(uuid.uuid4())
+
+
+def _pack(user: uuid.UUID) -> ContextPack:
+    return ContextPack(user_id=user, profile={}, goals=[], saved_domains=frozenset())
+
+
+async def test_turn_calls_a_tool_streams_the_answer_and_remembers(db_session, redis, log):
+    user = uuid.uuid4()
+    model = ScriptedModel(
+        script=[
+            AIMessage(
+                "",
+                tool_calls=[{"name": "search_companies", "args": {"query": "fintech"}, "id": "c1"}],
+            ),
+            AIMessage("Fintechzz is in our data and hiring."),
+            AIMessage("You asked about fintech before."),
+        ]
+    )
+    emitter = Emitter(log, "turn:t1")
+    deps = TurnDeps(
+        user_id=user,
+        db=db_session,
+        redis=redis,
+        tools=_Tools(),  # type: ignore[arg-type]
+        pack=_pack(user),
+        emitter=emitter,
+    )
+    graph = build_graph(model, build_tools(deps), InMemorySaver(), emitter, "system")
+    config = {"configurable": {"thread_id": "thread-1"}, "recursion_limit": 16}
+
+    await graph.ainvoke({"messages": [("user", "Find fintech companies")]}, config)
+
+    events = await log.read_after("turn:t1", 0)
+    types = [e.type for e in events]
+    assert types[:3] == ["tool.started", "tool.completed", "block"]
+    assert events[1].summary == "Found 1 companies"
+    assert events[2].block["items"][0]["title"] == "Fintechzz"
+    assert "".join(e.text for e in events if e.type == "message.delta") == (
+        "Fintechzz is in our data and hiring."
+    )
+
+    await graph.ainvoke({"messages": [("user", "What did I ask?")]}, config)
+    second_call = model.seen[-1]
+    assert any("Find fintech companies" in str(m.content) for m in second_call)
+
+
+async def test_propose_goal_emits_an_approval_card_and_changes_nothing(db_session, redis, log):
+    user = uuid.uuid4()
+    tools = _Tools()
+    emitter = Emitter(log, "turn:t2")
+    deps = TurnDeps(
+        user_id=user,
+        db=db_session,
+        redis=redis,
+        tools=tools,  # type: ignore[arg-type]
+        pack=_pack(user),
+        emitter=emitter,
+    )
+    propose = next(t for t in build_tools(deps) if t.name == "propose_goal")
+    await propose.ainvoke({"journey": "founder", "title": "Find co-founders"})
+
+    (card,) = [e for e in await log.read_after("turn:t2", 0) if e.type == "approval.required"]
+    assert card.block["kind"] == "confirm"
+    assert tools.api.created_goals == []
+    taken = await approvals.take(redis, user_id=user, approval_id=card.approval_id)
+    assert taken is not None and taken["kind"] == "create_goal"
+
+
+async def test_approval_is_taken_once_and_only_by_its_owner(redis):
+    owner = uuid.uuid4()
+    approval_id = await approvals.create(redis, user_id=owner, kind="create_goal", payload={})
+    assert await approvals.take(redis, user_id=uuid.uuid4(), approval_id=approval_id) is None
+    assert await approvals.take(redis, user_id=owner, approval_id=approval_id) is not None
+    assert await approvals.take(redis, user_id=owner, approval_id=approval_id) is None

@@ -1,0 +1,80 @@
+"""inroad-api's user-scoped tools, as typed calls. Scopes: tools:read / tools:write."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from app.connectors.base import ConnectorUnavailable
+from app.connectors.inroad_api.client import InroadApiClient
+
+READ, WRITE = "tools:read", "tools:write"
+
+
+class InroadApi:
+    def __init__(self, client: InroadApiClient) -> None:
+        self._client = client
+
+    async def _json(self, method: str, path: str, *, scope: str, **kwargs: Any) -> Any:
+        response = await self._client.request(method, path, scope=scope, **kwargs)
+        if response.status_code >= 400:
+            raise ConnectorUnavailable(f"inroad-api answered {response.status_code}")
+        return response.json() if response.content else None
+
+    async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
+        return await self._json("GET", f"/internal/v1/users/{user_id}/context", scope=READ)
+
+    async def llm_choice(self, user_id: uuid.UUID, purpose: str) -> dict[str, Any]:
+        return await self._json("GET", f"/internal/v1/users/{user_id}/llm/{purpose}", scope=READ)
+
+    async def key_rejected(self, user_id: uuid.UUID, purpose: str) -> None:
+        await self._json(
+            "POST", f"/internal/v1/users/{user_id}/llm/{purpose}/rejected", scope=WRITE
+        )
+
+    async def create_goal(
+        self, user_id: uuid.UUID, *, journey: str, title: str, intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals",
+            scope=WRITE,
+            json={"journey": journey, "title": title, "intent": intent},
+        )
+
+    async def reorder_goals(self, user_id: uuid.UUID, goal_ids: list[str]) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/order",
+            scope=WRITE,
+            json={"goal_ids": goal_ids},
+            idempotent=True,
+        )
+
+    async def save_matches(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID,
+        matches: list[dict[str, Any]],
+        run_id: uuid.UUID | None,
+    ) -> list[str]:
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/matches",
+            scope=WRITE,
+            json={"run_id": str(run_id) if run_id else None, "matches": matches},
+            # Saving the same domain twice updates one row, so a retry is harmless.
+            idempotent=True,
+        )
+        return list(body["company_ids"])
+
+    async def finish_run(
+        self, run_id: uuid.UUID, user_id: uuid.UUID, status: str, error_code: str | None = None
+    ) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/runs/{run_id}/finish",
+            scope=WRITE,
+            json={"user_id": str(user_id), "status": status, "error_code": error_code},
+            idempotent=True,
+        )

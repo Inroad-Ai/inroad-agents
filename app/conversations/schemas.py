@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class MessageIn(BaseModel):
+    user_id: uuid.UUID
+    text: str = Field(min_length=1, max_length=4000)
+    goal_id: uuid.UUID | None = None
+
+
+class ResumeIn(BaseModel):
+    user_id: uuid.UUID
+    approval_id: str = Field(min_length=1, max_length=100)
+    decision: Literal["approve", "reject"]
+    edits: dict[str, Any] | None = None
+
+
+class ThreadOut(BaseModel):
+    thread_id: str
+    title: str
+    updated_at: datetime
+
+
+class ThreadList(BaseModel):
+    items: list[ThreadOut]

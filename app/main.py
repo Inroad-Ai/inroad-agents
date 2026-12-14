@@ -5,11 +5,15 @@ from __future__ import annotations
 import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 
+from arq import create_pool
+from arq.connections import RedisSettings
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.conversations.router import router as conversations_router
 from app.core.checkpointer import open_checkpointer
 from app.core.database import engine
 from app.core.errors import AppError, error_body
@@ -18,6 +22,8 @@ from app.core.security.service_auth import install_service_auth
 from app.core.security.service_auth_keys import build_binding
 from app.core.settings import settings
 from app.health.router import router as health_router
+from app.runs.router import router as runs_router
+from app.streaming.log import EventLog
 from app.users.router import router as users_router
 
 configure_logging()
@@ -29,6 +35,13 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     install_service_auth(build_binding(settings.service_auth_trusted_issuers))
     async with AsyncExitStack() as stack:
         app.state.checkpointer = await stack.enter_async_context(open_checkpointer())
+        app.state.redis = Redis.from_url(settings.redis_url)
+        stack.push_async_callback(app.state.redis.aclose)
+        app.state.event_log = EventLog(app.state.redis)
+        app.state.arq = await create_pool(
+            RedisSettings.from_dsn(settings.redis_url), default_queue_name=settings.arq_queue_name
+        )
+        stack.push_async_callback(app.state.arq.aclose)
         yield
     install_service_auth(None)
     await engine.dispose()
@@ -44,6 +57,8 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestLoggingMiddleware)
     app.include_router(health_router)
     app.include_router(users_router)
+    app.include_router(runs_router)
+    app.include_router(conversations_router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

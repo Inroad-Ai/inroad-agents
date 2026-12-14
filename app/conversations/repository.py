@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.conversations.models import Conversation
@@ -18,3 +18,43 @@ async def thread_ids_for_user(db: AsyncSession, user_id: uuid.UUID) -> list[str]
 async def delete_for_user(db: AsyncSession, user_id: uuid.UUID) -> int:
     result = await db.execute(delete(Conversation).where(Conversation.user_id == user_id))
     return result.rowcount or 0  # type: ignore[attr-defined]
+
+
+async def ensure(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str, title: str
+) -> Conversation | None:
+    """The thread, created on first use. None if it belongs to someone else."""
+    row = await db.scalar(select(Conversation).where(Conversation.thread_id == thread_id))
+    if row is None:
+        row = Conversation(user_id=user_id, thread_id=thread_id, title=title[:80])
+        db.add(row)
+        await db.flush()
+        return row
+    if row.user_id != user_id:
+        return None
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.user_id == user_id, Conversation.id == row.id)
+        .values(updated_at=func.now())
+    )
+    return row
+
+
+async def owned(db: AsyncSession, *, user_id: uuid.UUID, thread_id: str) -> bool:
+    return (
+        await db.scalar(
+            select(Conversation.id).where(
+                Conversation.user_id == user_id, Conversation.thread_id == thread_id
+            )
+        )
+    ) is not None
+
+
+async def list_for_user(db: AsyncSession, *, user_id: uuid.UUID) -> list[Conversation]:
+    rows = await db.scalars(
+        select(Conversation)
+        .where(Conversation.user_id == user_id)
+        .order_by(Conversation.updated_at.desc())
+        .limit(50)
+    )
+    return list(rows)

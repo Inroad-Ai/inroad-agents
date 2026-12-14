@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
+from typing import Any
 
-from sqlalchemy import delete, func, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.plan import PlanSpec
 from app.runs.models import Artifact, Mission, Plan
+
+LEASE = timedelta(minutes=15)
 
 
 async def delete_for_user(db: AsyncSession, user_id: uuid.UUID) -> int:
@@ -36,3 +41,117 @@ async def expire_running_plans(db: AsyncSession) -> int:
             .values(status="failed", error_code="abandoned", finished_at=func.clock_timestamp())
         )
     return len(expired)
+
+
+async def create_plan(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    goal_id: uuid.UUID | None,
+    api_run_id: uuid.UUID | None,
+    trigger: str,
+    goal_intent_version: int | None,
+) -> Plan:
+    plan = Plan(
+        user_id=user_id,
+        goal_id=goal_id,
+        api_run_id=api_run_id,
+        trigger=trigger,
+        goal_intent_version=goal_intent_version,
+    )
+    db.add(plan)
+    await db.flush()
+    return plan
+
+
+async def get_plan(db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
+    return await db.scalar(select(Plan).where(Plan.user_id == user_id, Plan.id == plan_id))
+
+
+async def start_plan(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, plan: PlanSpec, planner: str
+) -> None:
+    await db.execute(
+        update(Plan)
+        .where(Plan.user_id == user_id, Plan.id == plan_id)
+        .values(
+            status="running",
+            plan=plan.model_dump(),
+            planner_model=planner,
+            lease_expires_at=func.clock_timestamp() + LEASE,
+        )
+    )
+
+
+async def end_plan(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, status: str, error_code: str | None
+) -> None:
+    await db.execute(
+        update(Plan)
+        .where(Plan.user_id == user_id, Plan.id == plan_id)
+        .values(status=status, error_code=error_code, finished_at=func.clock_timestamp())
+    )
+
+
+async def create_missions(
+    db: AsyncSession, *, plan_id: uuid.UUID, user_id: uuid.UUID, plan: PlanSpec
+) -> dict[str, uuid.UUID]:
+    rows = {
+        m.id: Mission(
+            user_id=user_id,
+            plan_id=plan_id,
+            agent=m.agent,
+            brief=m.brief,
+            after=m.after,
+            status="running",
+        )
+        for m in plan.missions
+    }
+    db.add_all(rows.values())
+    await db.flush()
+    return {key: row.id for key, row in rows.items()}
+
+
+async def finish_mission(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    mission_id: uuid.UUID,
+    plan_id: uuid.UUID,
+    agent: str,
+    status: str,
+    items: list[dict[str, Any]],
+) -> None:
+    artifact = Artifact(
+        user_id=user_id,
+        plan_id=plan_id,
+        kind=f"{agent}_result",
+        payload={"items": items},
+        sources=[i.get("source") for i in items if i.get("source")],
+        produced_by=agent,
+    )
+    db.add(artifact)
+    await db.flush()
+    await db.execute(
+        update(Mission)
+        .where(Mission.user_id == user_id, Mission.id == mission_id)
+        .values(
+            status=status,
+            output_artifact_ids=[artifact.id],
+            finished_at=func.clock_timestamp(),
+        )
+    )
+
+
+async def latest_items(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, agent: str
+) -> list[dict[str, Any]]:
+    artifact = await db.scalar(
+        select(Artifact)
+        .where(
+            Artifact.user_id == user_id, Artifact.plan_id == plan_id, Artifact.produced_by == agent
+        )
+        .order_by(Artifact.created_at.desc())
+        .limit(1)
+    )
+    return list(artifact.payload.get("items", [])) if artifact else []

@@ -1,0 +1,88 @@
+"""Default plans per journey. The planner starts from these and may adjust
+them; if it fails, they run unchanged. A new journey is a new function here."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from app.catalog.plan import MissionSpec, PlanSpec
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def _short(terms: list[str], n: int = 4) -> list[str]:
+    out: list[str] = []
+    for term in terms:
+        term = " ".join(term.split())[:60]
+        if len(term) >= 2 and term.lower() not in {t.lower() for t in out}:
+            out.append(term)
+    return out[:n]
+
+
+def job_seeker(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    intent = goal.get("intent") or {}
+    roles = _short(intent.get("target_roles") or profile.get("target_roles") or [goal["title"]])
+    skills = _short(intent.get("skills") or profile.get("skills") or [], 1)
+    remote = "remote" in [w.lower() for w in intent.get("work_preference") or []]
+    missions = [
+        MissionSpec(id="m1", agent="role_scout", brief={"roles": roles, "remote": remote}),
+        MissionSpec(
+            id="m2",
+            agent="company_scout",
+            brief={"query": skills[0] if skills else roles[0], "hiring": True},
+        ),
+        MissionSpec(
+            id="m3",
+            agent="fit_judge",
+            brief={"target_roles": roles, "terms": skills},
+            after=["m1", "m2"],
+        ),
+        MissionSpec(id="m4", agent="match_saver", brief={"limit": 10}, after=["m3"]),
+    ]
+    return PlanSpec(missions=missions, rationale="Job seeker default plan")
+
+
+def founder(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    intent = goal.get("intent") or {}
+    terms = _short(
+        _strings(intent.get("customer_types")) or _strings(intent.get("product")) or [goal["title"]]
+    )
+    return PlanSpec(
+        missions=[
+            MissionSpec(id="m1", agent="customer_scout", brief={"terms": terms}),
+            MissionSpec(
+                id="m2", agent="fit_judge", brief={"terms": terms, "min_score": 50}, after=["m1"]
+            ),
+        ],
+        rationale="Founder default plan",
+    )
+
+
+def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    query = _short([goal.get("title") or ""] + _strings(goal.get("intent")), 1) or ["companies"]
+    return PlanSpec(
+        missions=[
+            MissionSpec(id="m1", agent="company_scout", brief={"query": query[0]}),
+            MissionSpec(id="m2", agent="fit_judge", brief={"terms": query}, after=["m1"]),
+        ],
+        rationale="Shared capabilities for a goal without its own journey",
+    )
+
+
+PLAYBOOKS: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
+    "job_seeker": job_seeker,
+    "founder": founder,
+}
+
+
+def default_plan(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    return PLAYBOOKS.get(goal.get("journey", ""), general)(goal, profile)
