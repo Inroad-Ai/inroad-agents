@@ -12,8 +12,11 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
+from app.core.security.service_auth import get_service_auth
+from app.core.security.service_auth_keys import build_binding
 from app.core.settings import settings
 from app.main import app
+from tests.support.service_tokens import API, bearer, trusted
 
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", None})
 
@@ -73,9 +76,15 @@ def _no_outbound_network(monkeypatch):
 
 
 @pytest_asyncio.fixture
-async def api_client() -> AsyncGenerator[AsyncClient, None]:
+async def api_client(monkeypatch) -> AsyncGenerator[AsyncClient, None]:  # type: ignore[no-untyped-def]
+    """The app over ASGI, trusting a test inroad-api key, with every scope's
+    token by default."""
+    app.dependency_overrides[get_service_auth] = lambda: build_binding(trusted(API.entry()))
+    monkeypatch.setattr(settings, "agents_callers", ["inroad-api"])
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", headers=bearer()
+        ) as client:
             yield client
     finally:
         app.dependency_overrides.clear()

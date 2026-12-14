@@ -13,6 +13,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.database import engine
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging, exception_fields
+from app.core.security.service_auth import install_service_auth
+from app.core.security.service_auth_keys import build_binding
+from app.core.settings import settings
 from app.health.router import router as health_router
 
 configure_logging()
@@ -21,7 +24,9 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
+    install_service_auth(build_binding(settings.service_auth_trusted_issuers))
     yield
+    install_service_auth(None)
     await engine.dispose()
 
 

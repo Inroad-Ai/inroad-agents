@@ -8,6 +8,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.security.service_auth_keys import parse_trusted_issuers
+
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 LLMProvider = Literal["openai", "gemini", "groq", "modelscope"]
@@ -51,6 +53,13 @@ class Settings(BaseSettings):
     modelscope_api_key: SecretStr = SecretStr("")
     modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+
+    @model_validator(mode="after")
+    def _service_auth_keys_parse(self) -> Settings:
+        # Raises ServiceAuthSettingsError (not ValueError) so pydantic cannot
+        # wrap it with the input attached.
+        parse_trusted_issuers(self.service_auth_trusted_issuers)
+        return self
 
     @model_validator(mode="after")
     def _require_own_queue(self) -> Settings:
