@@ -66,6 +66,18 @@ class InroadApi:
             idempotent=True,
         )
 
+    async def draft_today(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Starts drafts for the goal's top Today items; they wait in Review."""
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/drafts",
+            scope=WRITE,
+            json={"limit": limit},
+        )
+        return list(body["started"])
+
     async def save_matches(
         self,
         user_id: uuid.UUID,

@@ -22,6 +22,7 @@ from app.core.security.service_auth import install_service_auth
 from app.core.security.service_auth_keys import build_binding
 from app.core.settings import settings
 from app.health.router import router as health_router
+from app.reviews.router import router as reviews_router
 from app.runs.router import router as runs_router
 from app.streaming.log import EventLog
 from app.users.router import router as users_router
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(users_router)
     app.include_router(runs_router)
+    app.include_router(reviews_router)
     app.include_router(conversations_router)
 
     @app.exception_handler(AppError)

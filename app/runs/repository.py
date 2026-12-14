@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
@@ -155,3 +155,11 @@ async def latest_items(
         .limit(1)
     )
     return list(artifact.payload.get("items", [])) if artifact else []
+
+
+async def latest_plan_at(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
+) -> datetime | None:
+    return await db.scalar(
+        select(func.max(Plan.created_at)).where(Plan.user_id == user_id, Plan.goal_id == goal_id)
+    )
