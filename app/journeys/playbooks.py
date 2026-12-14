@@ -51,11 +51,22 @@ def job_seeker(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     return PlanSpec(missions=missions, rationale="Job seeker default plan")
 
 
+def _type_names(customer_types: Any) -> list[str]:
+    """The name of each customer type (inroad-api's FounderIntent), else any text."""
+    if isinstance(customer_types, list):
+        names = [c["name"] for c in customer_types if isinstance(c, dict) and c.get("name")]
+        if names:
+            return names
+    return _strings(customer_types)
+
+
 def founder(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     intent = goal.get("intent") or {}
-    terms = _short(
-        _strings(intent.get("customer_types")) or _strings(intent.get("product")) or [goal["title"]]
+    product = intent.get("product") or {}
+    category = (
+        [product["category"]] if isinstance(product, dict) and product.get("category") else []
     )
+    terms = _short(_type_names(intent.get("customer_types")) or category or [goal["title"]])
     return PlanSpec(
         missions=[
             MissionSpec(id="m1", agent="customer_scout", brief={"terms": terms}),
