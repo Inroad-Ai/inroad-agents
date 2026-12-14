@@ -36,3 +36,23 @@ def test_every_playbook_saves_its_fits_last():
         assert plan.missions[-1].agent == "match_saver"
         assert plan.missions[-1].after == [plan.missions[-2].id]
         assert plan.missions[-2].agent == "fit_judge"
+
+
+@pytest.mark.parametrize(
+    ("prefs", "country"),
+    [
+        (["onsite"], "DE"),
+        (["hybrid", "onsite"], "DE"),
+        (["remote"], None),
+        (["onsite", "relocation"], None),
+    ],
+)
+def test_roles_are_searched_where_the_person_can_work(prefs, country):
+    goal = {
+        "id": "g",
+        "journey": "job_seeker",
+        "title": "Data job",
+        "intent": {"target_roles": ["Data Scientist"], "work_preference": prefs},
+    }
+    plan = default_plan(goal, {"location": "Berlin, DE"})
+    assert plan.missions[0].brief.get("country") == country

@@ -30,15 +30,40 @@ def _words(text: str | None) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP}
 
 
-def score(item: dict[str, Any], brief: Brief) -> tuple[int, list[str]]:
-    """Relevance first: a role overlap or a description overlap is required,
-    and only then do hiring and the overlap's strength add up. The search term
-    that found an item is not evidence that it fits."""
+def home_country(location: str | None) -> str | None:
+    """'Berlin, DE' -> 'DE': the profile keeps the country code last."""
+    last = (location or "").rsplit(",", 1)[-1].strip()
+    return last if re.fullmatch(r"[A-Z]{2}", last) else None
+
+
+def place_fits(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:
+    """Whether the person could take this role where it is, as inroad-api's
+    fit rules judge it. Unknown country or workplace is not proof against."""
+    prefs = set((profile or {}).get("work_preference") or [])
+    if not prefs or "relocation" in prefs:
+        return True
+    workplace, country = item.get("workplace_type"), item.get("country")
+    if workplace == "remote":
+        return "remote" in prefs
+    if prefs == {"remote"}:
+        return workplace is None
+    home = home_country((profile or {}).get("location"))
+    return not (home and country and country != home)
+
+
+def score(
+    item: dict[str, Any], brief: Brief, profile: dict[str, Any] | None = None
+) -> tuple[int, list[str]]:
+    """Relevance first: a role overlap (at a place the person can work) or a
+    description overlap is required, and only then do hiring and the overlap's
+    strength add up. The search term that found an item is not evidence that it fits."""
     title = _words(item.get("matched_role_title"))
     role_fit = max(
         (len(title & _words(r)) / max(len(_words(r)), 1) for r in brief.target_roles),
         default=0.0,
     )
+    if title and not place_fits(item, profile):
+        role_fit = 0.0
     described = _words(f"{item.get('name')} {item.get('industry')}")
     term_fit = max(
         (len(described & _words(t)) / max(len(_words(t)), 1) for t in brief.terms),
@@ -68,7 +93,7 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     for item in inputs:
         if not keep(item, ctx.saved_domains):
             continue
-        value, reasons = score(item, brief)
+        value, reasons = score(item, brief, ctx.profile)
         if value < brief.min_score:
             continue
         current = best.get(item["domain"])

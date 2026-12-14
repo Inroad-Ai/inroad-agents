@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from app.agents.fit_judge.agent import home_country
 from app.catalog.plan import MissionSpec, PlanSpec
 
 
@@ -32,9 +33,17 @@ def job_seeker(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     intent = goal.get("intent") or {}
     roles = _short(intent.get("target_roles") or profile.get("target_roles") or [goal["title"]])
     skills = _short(intent.get("skills") or profile.get("skills") or [], 1)
-    remote = "remote" in [w.lower() for w in intent.get("work_preference") or []]
+    prefs = {
+        w.lower() for w in intent.get("work_preference") or profile.get("work_preference") or []
+    }
+    remote = "remote" in prefs
+    role_brief: dict[str, Any] = {"roles": roles, "remote": remote}
+    home = home_country(intent.get("location") or profile.get("location"))
+    if prefs and not remote and "relocation" not in prefs and home:
+        # Onsite or hybrid only: roles elsewhere would never fit (fit_judge.place_fits).
+        role_brief["country"] = home
     missions = [
-        MissionSpec(id="m1", agent="role_scout", brief={"roles": roles, "remote": remote}),
+        MissionSpec(id="m1", agent="role_scout", brief=role_brief),
         MissionSpec(
             id="m2",
             agent="company_scout",
