@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.checkpointer import open_checkpointer
 from app.core.database import engine
 from app.core.errors import AppError, error_body
 from app.core.logging import RequestLoggingMiddleware, configure_logging, exception_fields
@@ -25,7 +26,9 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     install_service_auth(build_binding(settings.service_auth_trusted_issuers))
-    yield
+    async with AsyncExitStack() as stack:
+        app.state.checkpointer = await stack.enter_async_context(open_checkpointer())
+        yield
     install_service_auth(None)
     await engine.dispose()
 
