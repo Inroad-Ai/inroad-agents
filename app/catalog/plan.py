@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.catalog.registry import CATALOG
 
 MAX_MISSIONS = 8
+SCOUTS = frozenset({"role_scout", "company_scout", "customer_scout"})
 
 
 class MissionSpec(BaseModel):
@@ -47,6 +48,9 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
             agent.brief_model.model_validate(mission.brief)
         except ValidationError as exc:
             raise InvalidPlan(f"bad brief for {mission.id}") from exc
+        if mission.agent == "fit_judge" and not any(agents[dep] in SCOUTS for dep in mission.after):
+            # A judge with nothing upstream judges an empty list and silently keeps nothing.
+            raise InvalidPlan(f"{mission.id} must judge at least one scout")
         if mission.agent == "match_saver":
             # Saving writes to the person's goal: only judged, critic-checked fits.
             kinds = {agents[dep] for dep in mission.after}

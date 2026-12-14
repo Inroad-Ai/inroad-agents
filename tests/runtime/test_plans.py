@@ -265,3 +265,13 @@ def test_founder_terms_are_the_customer_type_names():
     }
     plan = validate_plan(default_plan(goal, {}))
     assert plan.missions[0].brief["terms"] == ["Dental clinics", "Physiotherapy clinics"]
+
+
+def test_fit_judge_must_judge_a_scout():
+    with pytest.raises(InvalidPlan):
+        validate_plan(
+            _plan(
+                MissionSpec(id="m1", agent="customer_scout", brief={"terms": ["fintech"]}),
+                MissionSpec(id="m2", agent="fit_judge", brief={"terms": ["fintech"]}),
+            )
+        )
