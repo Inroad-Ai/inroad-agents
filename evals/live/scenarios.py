@@ -79,19 +79,19 @@ PEOPLE: list[dict[str, Any]] = [
         "in the UK that are hiring.",
     },
     {
-        "key": "js_frontend_react",
+        "key": "js_ml_engineer",
         "first": "Bilal",
         "last": "Ahmed",
         "location": "Karachi, PK",
         "profile": {
-            "target_roles": ["Frontend Engineer"],
-            "skills": ["React", "TypeScript"],
+            "target_roles": ["Machine Learning Engineer"],
+            "skills": ["PyTorch", "Computer Vision"],
             "work_preference": ["remote"],
         },
-        "goal": {"journey": "job_seeker", "title": "Remote frontend role"},
-        "intro": "I'm a frontend developer working in React and TypeScript for 3 years, "
-        "based in Karachi. I only want remote roles.",
-        "question": "Which software companies in your data are hiring frontend engineers?",
+        "goal": {"journey": "job_seeker", "title": "Remote machine learning engineer role"},
+        "intro": "I'm a machine learning engineer working on computer vision with PyTorch for "
+        "3 years, based in Karachi. I only want remote roles.",
+        "question": "Find open machine learning engineer roles in your job index.",
     },
     {
         "key": "js_data_scientist",
