@@ -56,7 +56,11 @@ async def test_send_message_passes_the_capability_to_the_turn(
             service.stream_key(kwargs["thread_id"], kwargs["turn_id"]), TurnCompleted(usage={})
         )
 
+    async def no_history(checkpointer, thread_ids):
+        return None
+
     monkeypatch.setattr(conversations_router.service, "run_turn", fake_turn)
+    monkeypatch.setattr(conversations_router, "delete_threads", no_history)
     app.state.event_log = log
     user = uuid.uuid4()
     response = await api_client.post(
@@ -106,7 +110,7 @@ async def test_open_a_thread_shows_its_messages_without_tool_traffic(api_client,
     assert stranger.status_code == 404
 
 
-async def test_delete_a_thread_only_for_its_owner(api_client, db_session, monkeypatch):
+async def test_delete_a_thread_only_for_its_owner(api_client, db_session, monkeypatch, redis):
     from app.conversations import router as conversations_router
 
     deleted: list[list[str]] = []
@@ -115,7 +119,7 @@ async def test_delete_a_thread_only_for_its_owner(api_client, db_session, monkey
         deleted.append(list(thread_ids))
 
     monkeypatch.setattr(conversations_router, "delete_threads", delete_threads)
-    app.state.checkpointer = object()
+    app.state.checkpointer, app.state.redis = object(), redis
     owner = uuid.uuid4()
     db_session.add(Conversation(user_id=owner, thread_id="thread-delete", title="x"))
     await db_session.flush()
@@ -128,3 +132,44 @@ async def test_delete_a_thread_only_for_its_owner(api_client, db_session, monkey
         "/v1/conversations/thread-delete", params={"user_id": str(owner)}
     )
     assert mine.status_code == 204 and deleted == [["thread-delete"]]
+
+
+async def test_a_new_thread_never_inherits_history_left_under_its_id(
+    api_client, db_session, log, monkeypatch
+):
+    from app.conversations import router as conversations_router
+
+    cleared: list[list[str]] = []
+
+    async def delete_threads(checkpointer, thread_ids):
+        cleared.append(list(thread_ids))
+
+    async def fake_turn(state, **kwargs):
+        await log.append(
+            service.stream_key(kwargs["thread_id"], kwargs["turn_id"]), TurnCompleted(usage={})
+        )
+
+    monkeypatch.setattr(conversations_router, "delete_threads", delete_threads)
+    monkeypatch.setattr(conversations_router.service, "run_turn", fake_turn)
+    app.state.event_log, app.state.checkpointer = log, object()
+    user = uuid.uuid4()
+    body = {"user_id": str(user), "text": "hi"}
+
+    await api_client.post("/v1/conversations/thread-reused/messages", json=body)
+    await api_client.post("/v1/conversations/thread-reused/messages", json=body)
+
+    assert cleared == [["thread-reused"]]  # only when the row was created
+
+
+async def test_a_thread_is_not_deleted_while_a_turn_runs(api_client, db_session, redis):
+    from app.conversations.locks import thread_lock
+
+    owner = uuid.uuid4()
+    db_session.add(Conversation(user_id=owner, thread_id="thread-busy1", title="x"))
+    await db_session.flush()
+    app.state.redis, app.state.checkpointer = redis, object()
+    async with thread_lock(redis, "thread-busy1"):
+        response = await api_client.delete(
+            "/v1/conversations/thread-busy1", params={"user_id": str(owner)}
+        )
+    assert response.status_code == 409

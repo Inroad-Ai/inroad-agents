@@ -23,22 +23,22 @@ async def delete_for_user(db: AsyncSession, user_id: uuid.UUID) -> int:
 
 async def ensure(
     db: AsyncSession, *, user_id: uuid.UUID, thread_id: str, title: str
-) -> Conversation | None:
-    """The thread, created on first use. None if it belongs to someone else."""
+) -> tuple[Conversation | None, bool]:
+    """(thread, created): created on first use. None if it belongs to someone else."""
     row = await db.scalar(select(Conversation).where(Conversation.thread_id == thread_id))
     if row is None:
         row = Conversation(user_id=user_id, thread_id=thread_id, title=title[:80])
         db.add(row)
         await db.flush()
-        return row
+        return row, True
     if row.user_id != user_id:
-        return None
+        return None, False
     await db.execute(
         update(Conversation)
         .where(Conversation.user_id == user_id, Conversation.id == row.id)
         .values(updated_at=func.now())
     )
-    return row
+    return row, False
 
 
 async def owned(db: AsyncSession, *, user_id: uuid.UUID, thread_id: str) -> bool:
@@ -97,13 +97,13 @@ async def delete_thread(db: AsyncSession, *, user_id: uuid.UUID, thread_id: str)
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
-async def idle_since(db: AsyncSession, cutoff: datetime, limit: int = 500) -> list[str]:
-    """Threads of any user untouched since the cutoff: for the clean-up job only."""
+async def delete_idle(db: AsyncSession, cutoff: datetime, limit: int = 500) -> list[str]:
+    """Deletes threads of any user untouched since the cutoff, checked in the
+    delete itself so a thread used meanwhile stays: for the clean-up job only."""
+    idle = select(Conversation.id).where(Conversation.updated_at < cutoff).limit(limit)
     rows = await db.scalars(
-        select(Conversation.thread_id).where(Conversation.updated_at < cutoff).limit(limit)
+        delete(Conversation)
+        .where(Conversation.id.in_(idle), Conversation.updated_at < cutoff)
+        .returning(Conversation.thread_id)
     )
     return list(rows)
-
-
-async def delete_threads(db: AsyncSession, thread_ids: list[str]) -> None:
-    await db.execute(delete(Conversation).where(Conversation.thread_id.in_(thread_ids)))

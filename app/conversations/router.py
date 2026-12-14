@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.conversations import repository, service
+from app.conversations.locks import thread_lock
 from app.conversations.schemas import History, MessageIn, ResumeIn, ThreadList, ThreadOut
 from app.core.checkpointer import delete_threads
 from app.core.database import get_db
@@ -64,10 +65,13 @@ async def delete_thread(
     user_id: uuid.UUID = Query(...),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    if not await repository.delete_thread(db, user_id=user_id, thread_id=thread_id):
-        raise HTTPException(status_code=404, detail="Thread not found")
-    await delete_threads(request.app.state.checkpointer, [thread_id])
-    await db.commit()
+    async with thread_lock(request.app.state.redis, thread_id) as free:
+        if not free:
+            raise HTTPException(status_code=409, detail="A reply is still being written")
+        if not await repository.delete_thread(db, user_id=user_id, thread_id=thread_id):
+            raise HTTPException(status_code=404, detail="Thread not found")
+        await db.commit()
+        await delete_threads(request.app.state.checkpointer, [thread_id])
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -77,10 +81,15 @@ async def send_message(
 ) -> StreamingResponse:
     if not _valid(thread_id):
         raise HTTPException(status_code=422, detail="Bad thread id")
-    row = await repository.ensure(db, user_id=body.user_id, thread_id=thread_id, title=body.text)
+    row, created = await repository.ensure(
+        db, user_id=body.user_id, thread_id=thread_id, title=body.text
+    )
     if row is None:
         raise HTTPException(status_code=404, detail="Thread not found")
     await db.commit()
+    if created:
+        # A new thread never inherits history left under a deleted thread's id.
+        await delete_threads(request.app.state.checkpointer, [thread_id])
     turn_id = uuid.uuid4().hex
     state = request.app.state
     _spawn(
