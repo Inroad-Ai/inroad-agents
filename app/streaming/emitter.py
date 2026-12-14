@@ -1,0 +1,108 @@
+"""Emits live events around every tool and mission call. Progress is a
+courtesy, never a dependency: a Redis failure is logged once and the work
+it reports on carries on."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from redis.exceptions import RedisError
+
+from app.core.logging import exception_fields
+from app.streaming.events import (
+    Event,
+    MissionCompleted,
+    MissionFailed,
+    MissionStarted,
+    ToolCompleted,
+    ToolFailed,
+    ToolStarted,
+)
+from app.streaming.log import EventLog
+
+logger = logging.getLogger(__name__)
+
+
+class _Outcome:
+    def __init__(self) -> None:
+        self.summary = ""
+        self.sources = 0
+
+    def done(self, summary: str, sources: int = 0) -> None:
+        self.summary = summary
+        self.sources = sources
+
+
+def _ms_since(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+class Emitter:
+    def __init__(self, log: EventLog, stream_key: str) -> None:
+        self._log = log
+        self._stream_key = stream_key
+        self._warned = False
+
+    async def emit(self, event: Event) -> None:
+        try:
+            await self._log.append(self._stream_key, event)
+        except (RedisError, OSError) as exc:
+            if not self._warned:
+                self._warned = True
+                logger.warning(
+                    "streaming.emit_failed", extra={"extra_fields": exception_fields(exc)}
+                )
+
+    @asynccontextmanager
+    async def tool(self, name: str, label: str, args_summary: str) -> AsyncIterator[_Outcome]:
+        await self.emit(ToolStarted(tool=name, label=label, args_summary=args_summary))
+        started, outcome = time.perf_counter(), _Outcome()
+        try:
+            yield outcome
+        except Exception:
+            # Only a fixed reason goes out: exception text can echo user data or internals.
+            await self.emit(
+                ToolFailed(
+                    tool=name, label=label, reason="tool_error", duration_ms=_ms_since(started)
+                )
+            )
+            raise
+        await self.emit(
+            ToolCompleted(
+                tool=name,
+                label=label,
+                summary=outcome.summary,
+                sources=outcome.sources,
+                duration_ms=_ms_since(started),
+            )
+        )
+
+    @asynccontextmanager
+    async def mission(self, mission_id: str, agent: str, label: str) -> AsyncIterator[_Outcome]:
+        await self.emit(MissionStarted(mission_id=mission_id, agent=agent, label=label))
+        started, outcome = time.perf_counter(), _Outcome()
+        try:
+            yield outcome
+        except Exception:
+            await self.emit(
+                MissionFailed(
+                    mission_id=mission_id,
+                    agent=agent,
+                    label=label,
+                    reason="mission_error",
+                    duration_ms=_ms_since(started),
+                )
+            )
+            raise
+        await self.emit(
+            MissionCompleted(
+                mission_id=mission_id,
+                agent=agent,
+                label=label,
+                summary=outcome.summary,
+                duration_ms=_ms_since(started),
+            )
+        )
