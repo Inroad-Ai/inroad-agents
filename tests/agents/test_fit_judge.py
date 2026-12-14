@@ -49,3 +49,23 @@ def test_remote_needs_a_known_home_country():
 
 def test_without_a_profile_place_is_not_judged():
     assert score(_role("US", "onsite"), BRIEF)[0] > 0
+
+
+@pytest.mark.parametrize(
+    ("title", "years", "fits"),
+    [
+        ("Staff Data Scientist", 8.0, True),
+        ("Staff Data Scientist", 5.0, False),
+        ("Principal Data Scientist", None, False),  # unknown years: never staff
+        ("Senior Data Scientist", 2.0, False),
+        ("Senior Data Scientist", None, True),
+        ("Junior Data Scientist", 4.0, False),
+        ("Junior Data Scientist", 1.0, True),
+        ("Data Science Manager, Growth", 9.0, False),  # managing is a different job
+    ],
+)
+def test_seniority_follows_inroad_apis_rule(title, years, fits):
+    role = {**_role("DE", "onsite"), "matched_role_title": title}
+    profile = {"location": "Berlin, DE", "work_preference": ["onsite"], "experience_years": years}
+    brief = Brief(target_roles=["Data Scientist", "Data Science"])
+    assert (score(role, brief, profile)[0] > 0) is fits

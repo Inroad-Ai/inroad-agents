@@ -53,6 +53,31 @@ def place_fits(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:
     return "remote" in prefs and workplace == "remote"
 
 
+# Copied from inroad-api's match_fit (seniority_fit, role_fit): agent matches
+# must pass the same rules Today applies, or they never show there.
+_JUNIOR = re.compile(r"\b(junior|jr\.?|intern|internship|graduate|entry[- ]level|trainee)\b", re.I)
+_SENIOR = re.compile(r"\b(senior|sr\.?|lead)\b", re.I)
+_STAFF = re.compile(r"\b(staff|principal|head of|director|vp|vice president|chief)\b", re.I)
+_MANAGES = re.compile(
+    r"\b(engineering|software|development|data|design|team)\s+manager\b|\bmanager,", re.I
+)
+
+
+def level_fits(title: str, profile: dict[str, Any] | None) -> bool:
+    """Seniority and management, as inroad-api judges them."""
+    if profile is None:
+        return True
+    years = profile.get("experience_years")
+    if _STAFF.search(title) and (years is None or years < 7):
+        return False
+    if _JUNIOR.search(title) and years is not None and years >= 3:
+        return False
+    if _SENIOR.search(title) and years is not None and years < 3:
+        return False
+    targets = profile.get("target_roles") or []
+    return not (_MANAGES.search(title) and not any(_MANAGES.search(r) for r in targets))
+
+
 def score(
     item: dict[str, Any], brief: Brief, profile: dict[str, Any] | None = None
 ) -> tuple[int, list[str]]:
@@ -64,7 +89,8 @@ def score(
         (len(title & _words(r)) / max(len(_words(r)), 1) for r in brief.target_roles),
         default=0.0,
     )
-    if title and not place_fits(item, profile):
+    raw_title = str(item.get("matched_role_title") or "")
+    if title and not (place_fits(item, profile) and level_fits(raw_title, profile)):
         role_fit = 0.0
     described = _words(f"{item.get('name')} {item.get('industry')}")
     term_fit = max(
