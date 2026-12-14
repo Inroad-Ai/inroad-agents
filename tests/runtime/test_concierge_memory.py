@@ -94,3 +94,28 @@ async def test_a_thread_summary_is_short_plain_text():
     )
     assert summary.startswith("They want fintech roles in London.")
     assert len(summary) <= 600
+
+
+async def test_the_thread_is_free_again_while_its_summary_is_written(redis, log, monkeypatch):
+    # The web re-enables the input on turn.completed; a quick reply must not get thread_busy.
+    from types import SimpleNamespace
+
+    from app.conversations import service
+    from app.conversations.locks import thread_lock
+
+    async def fake_turn(*args: Any) -> list[Any]:
+        return [HumanMessage("hi"), AIMessage("hello")]
+
+    seen: list[bool] = []
+
+    async def remember(*args: Any, **kwargs: Any) -> None:
+        async with thread_lock(redis, "t-lock") as free:
+            seen.append(free)
+
+    monkeypatch.setattr(service, "_run_turn", fake_turn)
+    monkeypatch.setattr(service, "_remember_thread", remember)
+    state = SimpleNamespace(redis=redis, event_log=log)
+
+    await service.run_turn(state, user_id=uuid.uuid4(), thread_id="t-lock", turn_id="u1", text="hi")
+
+    assert seen == [True]

@@ -23,6 +23,7 @@ from app.conversations.summary import MAX_CHARS, summarize
 from app.core.database import async_session_factory
 from app.core.deps import build_tools as build_connectors
 from app.core.logging import exception_fields
+from app.llm.errors import key_rejected, rate_limited
 from app.llm.factory import build_chat_model
 from app.llm.registry import LLMNotConfigured, resolve
 from app.llm.roles import AgentRole
@@ -46,14 +47,9 @@ def error_code_for(exc: BaseException) -> str:
     rejected earlier: they must fix it in Integrations, not retry."""
     if isinstance(exc, ConnectorUnavailable) and exc.status == 409:
         return "llm_user_key_rejected"
+    if rate_limited(exc):
+        return "llm_rate_limited"
     return "turn_failed"
-
-
-def _provider_rejected_key(exc: BaseException) -> bool:
-    status = getattr(exc, "status_code", None) or getattr(
-        getattr(exc, "response", None), "status_code", None
-    )
-    return status in (401, 403)
 
 
 def stream_key(thread_id: str, turn_id: str) -> str:
@@ -96,7 +92,9 @@ async def run_turn(
         if not free:
             await emitter.emit(ErrorEvent(code="thread_busy"))
             return
-        await _run_turn(state, emitter, user_id, thread_id, text, capability)
+        messages = await _run_turn(state, emitter, user_id, thread_id, text, capability)
+    if messages:
+        await _remember_thread(user_id, thread_id, capability, messages)
 
 
 async def _run_turn(
@@ -106,7 +104,8 @@ async def _run_turn(
     thread_id: str,
     text: str,
     capability: str | None,
-) -> None:
+) -> list[Any] | None:
+    """The turn's messages when it completed, else None."""
     connectors = build_connectors(capability)
     choice = None
     try:
@@ -139,13 +138,14 @@ async def _run_turn(
                 {"configurable": {"thread_id": thread_id}, "recursion_limit": MAX_STEPS},
             )
             await emitter.emit(TurnCompleted(usage={"model": f"{choice.provider}:{choice.model}"}))
-            await _remember_thread(db, connectors, user_id, thread_id, final["messages"])
+            messages: list[Any] = final["messages"]
     except LLMNotConfigured:
         await emitter.emit(ErrorEvent(code="llm_not_configured"))
+        return None
     except Exception as exc:  # noqa: BLE001 - the person sees a generic error event
         logger.warning("turn.failed", extra={"extra_fields": exception_fields(exc)})
         code = error_code_for(exc)
-        if choice is not None and choice.source == "user" and _provider_rejected_key(exc):
+        if choice is not None and choice.source == "user" and key_rejected(exc):
             # Mark it invalid in inroad-api, as outreach drafts do; never retry on ours.
             code = "llm_user_key_rejected"
             try:
@@ -155,25 +155,32 @@ async def _run_turn(
                     "turn.key_mark_failed", extra={"extra_fields": exception_fields(mark_exc)}
                 )
         await emitter.emit(ErrorEvent(code=code))
+        return None
     finally:
         await connectors.aclose()
+    return messages
 
 
 async def _remember_thread(
-    db: Any, connectors: Any, user_id: uuid.UUID, thread_id: str, messages: list[Any]
+    user_id: uuid.UUID, thread_id: str, capability: str | None, messages: list[Any]
 ) -> None:
-    """Keep a short summary of the thread for later chats. After the turn has
-    completed, so the person never waits on it; a failure only skips it."""
+    """Keep a short summary of the thread for later chats. Runs after the turn
+    completed and the thread lock is released, so the person never waits on
+    it and can reply at once; a failure only skips it."""
+    connectors = build_connectors(capability)
     try:
         reader = await resolve(user_id, AgentRole.READER, connectors.keys)
         summary = await summarize(build_chat_model(reader), messages)
         if summary:
-            await conversations_repository.set_summary(
-                db, user_id=user_id, thread_id=thread_id, summary=summary
-            )
-            await db.commit()
+            async with async_session_factory() as db:
+                await conversations_repository.set_summary(
+                    db, user_id=user_id, thread_id=thread_id, summary=summary
+                )
+                await db.commit()
     except Exception as exc:  # noqa: BLE001
         logger.warning("turn.summary_failed", extra={"extra_fields": exception_fields(exc)})
+    finally:
+        await connectors.aclose()
 
 
 async def resume(
