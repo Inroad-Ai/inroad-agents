@@ -38,7 +38,9 @@ async def make_plan(
             profile=json.dumps(profile)[:2000],
             default_plan=fallback.model_dump_json(),
         )
-        model = build_chat_model(choice).with_structured_output(PlanSpec)
+        # Function calling, not strict JSON schema: briefs are free-form objects,
+        # which strict mode refuses. The validator checks every brief instead.
+        model = build_chat_model(choice).with_structured_output(PlanSpec, method="function_calling")
         planned = await model.ainvoke(prompt.text)
         plan = validate_plan(PlanSpec.model_validate(planned))
         logger.info(
