@@ -4,6 +4,7 @@ it reports on carries on."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -41,17 +42,22 @@ def _ms_since(started: float) -> int:
 
 
 class Emitter:
-    def __init__(self, log: EventLog, stream_key: str) -> None:
+    def __init__(self, log: EventLog, stream_key: str, *, emit_timeout_s: float = 1.0) -> None:
         self._log = log
         self._stream_key = stream_key
-        self._warned = False
+        self._timeout = emit_timeout_s
+        self._broken = False
 
     async def emit(self, event: Event) -> None:
+        # After one failure this emitter stops trying: an unreachable Redis
+        # would otherwise cost every later event a full timeout.
+        if self._broken:
+            return
         try:
-            await self._log.append(self._stream_key, event)
-        except (RedisError, OSError) as exc:
-            if not self._warned:
-                self._warned = True
+            await asyncio.wait_for(self._log.append(self._stream_key, event), self._timeout)
+        except (RedisError, OSError) as exc:  # TimeoutError is an OSError
+            if not self._broken:
+                self._broken = True
                 logger.warning(
                     "streaming.emit_failed", extra={"extra_fields": exception_fields(exc)}
                 )

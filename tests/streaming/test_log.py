@@ -24,3 +24,12 @@ async def test_streams_are_separate(log):
 async def test_stream_expires(log, redis):
     await log.append("t1", MessageDelta(text="a"))
     assert 0 < await redis.ttl("agents:events:t1") <= 7200
+
+
+async def test_concurrent_appends_all_land_in_order(log, redis):
+    import asyncio
+
+    seqs = await asyncio.gather(*(log.append("t1", MessageDelta(text=str(i))) for i in range(50)))
+    assert sorted(seqs) == list(range(1, 51))
+    assert await redis.xlen("agents:events:t1") == 50
+    assert [e.seq for e in await log.read_after("t1", 0)] == list(range(1, 51))

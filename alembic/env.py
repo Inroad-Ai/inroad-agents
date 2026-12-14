@@ -6,6 +6,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
+from app.core.checkpointer import CHECKPOINT_TABLES
 from app.core.models import SCHEMA
 from app.core.settings import settings
 from app.models import Base
@@ -35,7 +36,7 @@ def include_name(name: str | None, type_: str, parent_names: dict) -> bool:
     if type_ == "schema":
         return name == SCHEMA
     if type_ == "table":
-        return parent_names.get("schema_name") == SCHEMA
+        return parent_names.get("schema_name") == SCHEMA and name not in CHECKPOINT_TABLES
     return True
 
 

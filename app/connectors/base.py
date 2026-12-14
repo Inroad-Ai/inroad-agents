@@ -46,6 +46,13 @@ class ToolSpec:
     needs_connection: str | None = None
 
 
+def _check_path(path: str) -> None:
+    """An absolute or protocol-relative URL would replace base_url and send our
+    signed token to another host; paths may be built from model output."""
+    if not path.startswith("/") or path.startswith("//") or "/../" in f"{path}/":
+        raise ValueError("path must be a relative service path starting with a single /")
+
+
 class ServiceClient:
     def __init__(
         self,
@@ -76,6 +83,7 @@ class ServiceClient:
         idempotent: bool | None = None,
     ) -> httpx.Response:
         """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id)."""
+        _check_path(path)
         if not self._base_url:
             raise ConnectorUnavailable(f"{self._audience} is not configured")
         safe = method.upper() in IDEMPOTENT_METHODS if idempotent is None else idempotent

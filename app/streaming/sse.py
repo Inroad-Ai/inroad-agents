@@ -40,10 +40,18 @@ async def sse_stream(
 ) -> AsyncIterator[str]:
     after = await _start_after(log, stream_key, last_event_id)
     pending = await log.read_after(stream_key, after)
+    if not pending:
+        # Reconnecting after the end: nothing more will come.
+        latest = await log.latest(stream_key)
+        if latest is not None and latest.type in TERMINAL and after >= (latest.seq or 0):
+            return
     while True:
         if not pending:
             pending = await log.tail(stream_key, after, block_ms=max(1, int(keepalive_s * 1000)))
             if not pending:
+                # A stream that existed and is gone (expired, or erased) will never resume.
+                if after > 0 and not await log.exists(stream_key):
+                    return
                 yield KEEPALIVE
                 continue
         for event in pending:

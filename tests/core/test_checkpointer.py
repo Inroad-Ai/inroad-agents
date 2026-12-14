@@ -55,3 +55,18 @@ async def test_delete_threads_removes_only_given_threads(test_database_url):
         assert await saver.aget_tuple(_config("t-drop")) is None
         assert await saver.aget_tuple(_config("t-keep")) is not None
         await delete_threads(saver, ["t-keep"])
+
+
+async def test_saver_survives_a_dropped_connection(test_database_url):
+    async with open_checkpointer(test_database_url) as saver:
+        await saver.aput(_config("t-reconnect"), empty_checkpoint(), {}, {})
+        conn = await asyncpg.connect(plain_dsn(test_database_url))
+        try:
+            await conn.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+            )
+        finally:
+            await conn.close()
+        assert await saver.aget_tuple(_config("t-reconnect")) is not None
+        await delete_threads(saver, ["t-reconnect"])

@@ -65,3 +65,23 @@ async def test_sse_sends_keepalive_when_idle(log):
     await task
     assert ": keep-alive\n\n" in chunks
     assert _ids(chunks) == [1]
+
+
+async def test_sse_reconnect_after_terminal_ends_at_once(log):
+    await log.append("t1", MessageDelta(text="a"))
+    await log.append("t1", TurnCompleted(usage={}))
+    chunks = await asyncio.wait_for(_collect(sse_stream(log, "t1", "2", keepalive_s=0.05)), 1)
+    assert chunks == []
+
+
+async def test_sse_stops_when_a_seen_stream_disappears(log, redis):
+    await log.append("t1", MessageDelta(text="a"))
+
+    async def expire():
+        await asyncio.sleep(0.1)
+        await redis.delete("agents:events:t1")
+
+    task = asyncio.create_task(expire())
+    chunks = await asyncio.wait_for(_collect(sse_stream(log, "t1", None, keepalive_s=0.05)), 2)
+    await task
+    assert _ids(chunks) == [1]

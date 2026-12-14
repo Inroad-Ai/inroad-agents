@@ -131,3 +131,17 @@ async def test_idempotent_post_is_retried_after_502():
         "POST", "/v1/x", scope="research:collect", idempotent=True
     )
     assert (response.status_code, calls["n"]) == (200, 2)
+
+
+async def test_absolute_or_protocol_relative_path_is_refused():
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200)
+
+    for bad in ("https://evil.example/x", "//evil.example/x", "v1/x", "/v1/../admin"):
+        with pytest.raises(ValueError):
+            await _client(handler).request("GET", bad, scope="research:read")
+    assert calls == 0

@@ -11,9 +11,17 @@ from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import Request
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 
 from app.core.models import SCHEMA
 from app.core.settings import settings
+
+# Created by the saver's own setup(), outside Alembic; alembic/env.py hides them
+# from autogenerate, which would otherwise emit drop_table for every chat history.
+CHECKPOINT_TABLES = frozenset(
+    {"checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"}
+)
 
 
 def checkpointer_dsn(database_url: str) -> str:
@@ -27,11 +35,29 @@ def checkpointer_dsn(database_url: str) -> str:
 async def open_checkpointer(
     database_url: str | None = None,
 ) -> AsyncIterator[AsyncPostgresSaver]:
-    """Opens the saver and creates its tables if missing (idempotent)."""
-    dsn = checkpointer_dsn(database_url or settings.database_url)
-    async with AsyncPostgresSaver.from_conn_string(dsn) as saver:
+    """Opens the saver on a pool that checks each connection before handing it
+    out, so a Postgres restart costs one reconnect instead of every chat until
+    the process restarts. Creates its tables if missing (idempotent)."""
+    pool = AsyncConnectionPool(
+        checkpointer_dsn(database_url or settings.database_url),
+        kwargs={
+            "autocommit": True,
+            "prepare_threshold": 0,
+            "row_factory": dict_row,
+            "application_name": "inroad-agents-checkpointer",
+        },
+        min_size=1,
+        max_size=5,
+        check=AsyncConnectionPool.check_connection,
+        open=False,
+    )
+    await pool.open()
+    try:
+        saver = AsyncPostgresSaver(pool)  # type: ignore[arg-type]
         await saver.setup()
         yield saver
+    finally:
+        await pool.close()
 
 
 async def delete_threads(saver: AsyncPostgresSaver, thread_ids: Iterable[str]) -> None:

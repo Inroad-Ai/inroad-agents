@@ -56,3 +56,29 @@ async def test_emit_survives_redis_down(caplog):
             t.done("ok")
     warnings = [r for r in caplog.records if r.getMessage() == "streaming.emit_failed"]
     assert len(warnings) == 1
+
+
+class _HangingLog:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def append(self, stream_key, event) -> int:
+        import asyncio
+
+        self.calls += 1
+        await asyncio.sleep(5)
+        return 0
+
+
+async def test_unresponsive_redis_costs_one_short_timeout(caplog):
+    import time
+
+    hanging = _HangingLog()
+    emitter = Emitter(hanging, "t1", emit_timeout_s=0.05)  # type: ignore[arg-type]
+    started = time.perf_counter()
+    with caplog.at_level(logging.WARNING):
+        async with emitter.tool("x", "X", "") as t:
+            t.done("ok")
+    assert time.perf_counter() - started < 0.5
+    assert hanging.calls == 1
+    assert len([r for r in caplog.records if r.getMessage() == "streaming.emit_failed"]) == 1
