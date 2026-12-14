@@ -17,6 +17,6 @@ ${default_plan}
 Rules:
 - Keep missions few and useful. At most 8.
 - Mission ids are m1, m2, ... and `after` may only name earlier missions.
-- A fit_judge must list the scouts it judges in `after` (it only sees their results); match_saver, if used, comes last and only after fit_judge.
+- A fit_judge must list the scouts it judges in `after` (it only sees their results), and judge by the same terms its scouts searched; match_saver, if used, comes last and only after fit_judge.
 - Prefer the person's own words for search terms.
 Return the plan.

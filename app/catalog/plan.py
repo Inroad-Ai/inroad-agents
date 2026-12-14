@@ -29,11 +29,22 @@ class InvalidPlan(ValueError):
     pass
 
 
+def _words(brief: dict[str, Any]) -> set[str]:
+    """The lowercase words a brief searches or judges by."""
+    texts: list[str] = []
+    for key in ("terms", "roles", "target_roles"):
+        texts += [t for t in brief.get(key) or [] if isinstance(t, str)]
+    if isinstance(brief.get("query"), str):
+        texts.append(brief["query"])
+    return {w for t in texts for w in t.lower().split() if len(w) > 2}
+
+
 def validate_plan(plan: PlanSpec) -> PlanSpec:
     """Unknown agents, bad briefs (limits above the agent's cap included),
     unknown or forward dependencies and cycles are all refused."""
     seen: set[str] = set()
     agents: dict[str, str] = {}
+    briefs: dict[str, dict[str, Any]] = {}
     for mission in plan.missions:
         agent = CATALOG.get(mission.agent)
         if agent is None:
@@ -51,11 +62,17 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
         if mission.agent == "fit_judge" and not any(agents[dep] in SCOUTS for dep in mission.after):
             # A judge with nothing upstream judges an empty list and silently keeps nothing.
             raise InvalidPlan(f"{mission.id} must judge at least one scout")
+        if mission.agent == "fit_judge" and mission.brief.get("terms"):
+            searched = set().union(*(_words(briefs[dep]) for dep in mission.after))
+            if not _words({"terms": mission.brief["terms"]}) & searched:
+                # The judge would test for words its scouts never searched: it keeps nothing.
+                raise InvalidPlan(f"{mission.id} judges terms its scouts did not search")
         if mission.agent == "match_saver":
             # Saving writes to the person's goal: only judged, critic-checked fits.
             kinds = {agents[dep] for dep in mission.after}
             if kinds != {"fit_judge"}:
                 raise InvalidPlan(f"{mission.id} must save only after fit_judge")
         agents[mission.id] = mission.agent
+        briefs[mission.id] = mission.brief
         seen.add(mission.id)
     return plan

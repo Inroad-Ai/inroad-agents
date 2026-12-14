@@ -299,3 +299,24 @@ def test_founder_plan_keeps_to_the_founders_country():
     assert plan.missions[0].brief["country"] == "GB"
     worldwide = {**goal, "intent": {**goal["intent"], "where": {"scope": "worldwide"}}}
     assert "country" not in validate_plan(default_plan(worldwide, {})).missions[0].brief
+
+
+def test_judge_terms_must_overlap_what_the_scouts_searched():
+    scout = MissionSpec(id="m1", agent="customer_scout", brief={"terms": ["Clinics", "Healthcare"]})
+    with pytest.raises(InvalidPlan):
+        validate_plan(
+            _plan(
+                scout,
+                MissionSpec(
+                    id="m2", agent="fit_judge", brief={"terms": ["Appointments"]}, after=["m1"]
+                ),
+            )
+        )
+    validate_plan(
+        _plan(
+            scout,
+            MissionSpec(
+                id="m2", agent="fit_judge", brief={"terms": ["healthcare clinics"]}, after=["m1"]
+            ),
+        )
+    )
