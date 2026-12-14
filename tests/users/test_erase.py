@@ -6,6 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncGenerator
 
+import pytest
 import pytest_asyncio
 from langgraph.checkpoint.base import empty_checkpoint
 from sqlalchemy import func, select
@@ -101,3 +102,18 @@ async def test_erases_only_that_user(api_client, db_session, saver):
 async def test_erasing_unknown_user_is_204(api_client, saver):
     response = await api_client.delete(f"/v1/users/{uuid.uuid4()}")
     assert response.status_code == 204
+
+
+class _FailingSaver:
+    async def adelete_thread(self, thread_id: str) -> None:
+        raise OSError("checkpoint store down")
+
+
+async def test_failed_checkpoint_delete_keeps_rows_for_retry(db_session):
+    from app.users import service
+
+    user = uuid.uuid4()
+    await _seed(db_session, user, f"t-{user}")
+    with pytest.raises(OSError):
+        await service.erase(db_session, _FailingSaver(), user)  # type: ignore[arg-type]
+    assert await _counts(db_session, user) == [1] * len(TABLES)
