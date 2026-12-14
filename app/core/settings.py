@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     # Platform models, used when a user has not assigned their own key to a role.
     platform_llm_provider: LLMProvider = "openai"
     platform_llm_model: str = "gpt-4o-mini"
+    # Optional per-role platform models (same provider); empty uses platform_llm_model.
+    platform_model_concierge: str = ""
+    platform_model_planner: str = ""
+    platform_model_writer: str = ""
+    platform_model_reader: str = ""
     openai_api_key: SecretStr = SecretStr("")
     gemini_api_key: SecretStr = SecretStr("")
     groq_api_key: SecretStr = SecretStr("")

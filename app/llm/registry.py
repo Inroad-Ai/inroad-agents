@@ -47,15 +47,19 @@ _PLATFORM_KEYS = {
 }
 
 
-def platform_choice() -> ModelChoice:
+def platform_choice(role: AgentRole | None = None) -> ModelChoice:
     provider = settings.platform_llm_provider
     key: SecretStr = getattr(settings, _PLATFORM_KEYS[provider])
     if not key.get_secret_value():
         raise LLMNotConfigured(f"No platform key for {provider}")
+    role_model = getattr(settings, f"platform_model_{role.name.lower()}", "") if role else ""
     return ModelChoice(
-        provider=provider, model=settings.platform_llm_model, api_key=key, source="platform"
+        provider=provider,
+        model=role_model or settings.platform_llm_model,
+        api_key=key,
+        source="platform",
     )
 
 
 async def resolve(user_id: uuid.UUID, role: AgentRole, resolver: KeyResolver) -> ModelChoice:
-    return await resolver.user_choice(user_id, role) or platform_choice()
+    return await resolver.user_choice(user_id, role) or platform_choice(role)

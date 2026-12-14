@@ -20,6 +20,7 @@ from langchain_core.messages import (
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 
+from app.llm.output import text_of
 from app.streaming.emitter import Emitter
 from app.streaming.events import MessageDelta
 
@@ -58,8 +59,9 @@ def build_graph(
         full: Any = None
         async for chunk in bound.astream([SystemMessage(system), *recent(state["messages"])]):
             full = chunk if full is None else full + chunk
-            if isinstance(chunk.content, str) and chunk.content:
-                await emitter.emit(MessageDelta(text=chunk.content))
+            text = text_of(chunk)
+            if text:
+                await emitter.emit(MessageDelta(text=text))
         return {"messages": [message_chunk_to_message(full) if full else AIMessage("")]}
 
     async def run_tools(state: MessagesState) -> dict[str, Any]:

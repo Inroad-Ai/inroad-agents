@@ -56,3 +56,13 @@ async def test_key_never_in_repr_or_str_or_error(monkeypatch):
     with pytest.raises(LLMNotConfigured) as caught:
         await resolve(uuid.uuid4(), AgentRole.READER, NoUserKeys())
     assert "SECRET123" not in str(caught.value)
+
+
+async def test_each_role_can_have_its_own_platform_model(monkeypatch):
+    monkeypatch.setattr(settings, "platform_llm_provider", "gemini")
+    monkeypatch.setattr(settings, "platform_llm_model", "gemini-3.5-flash")
+    monkeypatch.setattr(settings, "platform_model_reader", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(settings, "gemini_api_key", SecretStr("gk"))
+    reader = await resolve(uuid.uuid4(), AgentRole.READER, NoUserKeys())
+    concierge = await resolve(uuid.uuid4(), AgentRole.CONCIERGE, NoUserKeys())
+    assert (reader.model, concierge.model) == ("gemini-3.5-flash-lite", "gemini-3.5-flash")
