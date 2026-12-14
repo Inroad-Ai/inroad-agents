@@ -79,6 +79,7 @@ def founder(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
             MissionSpec(
                 id="m2", agent="fit_judge", brief={"terms": terms, "min_score": 50}, after=["m1"]
             ),
+            MissionSpec(id="m3", agent="match_saver", brief={"limit": 10}, after=["m2"]),
         ],
         rationale="Founder default plan",
     )
@@ -90,6 +91,7 @@ def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
         missions=[
             MissionSpec(id="m1", agent="company_scout", brief={"query": query[0]}),
             MissionSpec(id="m2", agent="fit_judge", brief={"terms": query}, after=["m1"]),
+            MissionSpec(id="m3", agent="match_saver", brief={"limit": 10}, after=["m2"]),
         ],
         rationale="Shared capabilities for a goal without its own journey",
     )

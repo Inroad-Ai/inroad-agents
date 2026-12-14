@@ -9,12 +9,12 @@
    "expect": {"agents": ["role_scout", "company_scout", "fit_judge", "match_saver"], "terms_include": ["Data Scientist"], "remote": false}},
   {"name": "clinic_software_founder", "goal": {"journey": "founder", "title": "Customers for clinic booking software",
    "intent": {"customer_types": ["dental clinics", "physiotherapy clinics"], "product": {"name": "Bookly"}}},
-   "expect": {"agents": ["customer_scout", "fit_judge"], "terms_include": ["dental clinics"]}},
+   "expect": {"agents": ["customer_scout", "fit_judge", "match_saver"], "terms_include": ["dental clinics"]}},
   {"name": "devtools_founder", "goal": {"journey": "founder", "title": "Customers for API monitoring",
    "intent": {"customer_types": ["fintech startups", "SaaS companies"]}},
-   "expect": {"agents": ["customer_scout", "fit_judge"], "terms_include": ["fintech startups"]}},
+   "expect": {"agents": ["customer_scout", "fit_judge", "match_saver"], "terms_include": ["fintech startups"]}},
   {"name": "founder_without_types", "goal": {"journey": "founder", "title": "Find buyers for my HR tool", "intent": {}},
-   "expect": {"agents": ["customer_scout", "fit_judge"], "terms_include": ["Find buyers for my HR tool"]}},
+   "expect": {"agents": ["customer_scout", "fit_judge", "match_saver"], "terms_include": ["Find buyers for my HR tool"]}},
   {"name": "cofounder_search", "goal": {"journey": "cofounder", "title": "Find a technical co-founder in climate", "intent": {}},
-   "expect": {"agents": ["company_scout", "fit_judge"], "terms_include": ["Find a technical co-founder in climate"]}}
+   "expect": {"agents": ["company_scout", "fit_judge", "match_saver"], "terms_include": ["Find a technical co-founder in climate"]}}
 ]

@@ -40,6 +40,11 @@ def _no_keys(monkeypatch):
     monkeypatch.setattr(settings, "service_auth_trusted_issuers", "")
     for name in ("openai_api_key", "gemini_api_key", "groq_api_key", "modelscope_api_key"):
         monkeypatch.setattr(settings, name, SecretStr(""))
+    # Nor the developer's model choices: the platform default is OpenAI, no per-role override.
+    monkeypatch.setattr(settings, "platform_llm_provider", "openai")
+    monkeypatch.setattr(settings, "platform_llm_model", "gpt-4o-mini")
+    for role in ("concierge", "planner", "writer", "reader"):
+        monkeypatch.setattr(settings, f"platform_model_{role}", "")
 
 
 def _is_ip_literal(name: str) -> bool:

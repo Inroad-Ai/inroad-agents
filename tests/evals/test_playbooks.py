@@ -29,9 +29,10 @@ def test_default_plan_shape(person):
         assert plan.missions[0].brief["remote"] is expect["remote"]
 
 
-def test_saver_only_ever_runs_after_fit():
+def test_every_playbook_saves_its_fits_last():
+    # Saved matches are what Today, the research and the day's drafts work from.
     for person in PEOPLE:
         plan = default_plan({"id": "g", **person["goal"]}, {})
-        order = [m.agent for m in plan.missions]
-        if "match_saver" in order:
-            assert order.index("fit_judge") < order.index("match_saver")
+        assert plan.missions[-1].agent == "match_saver"
+        assert plan.missions[-1].after == [plan.missions[-2].id]
+        assert plan.missions[-2].agent == "fit_judge"

@@ -62,7 +62,7 @@ async def test_planner_falls_back_to_the_playbook_without_a_model():
     goal = {"id": "g", "journey": "founder", "title": "Customers", "intent": {}}
     plan, planner = await make_plan(uuid.uuid4(), goal, {}, NoUserKeys())
     assert planner == "playbook"
-    assert [m.agent for m in plan.missions] == ["customer_scout", "fit_judge"]
+    assert [m.agent for m in plan.missions] == ["customer_scout", "fit_judge", "match_saver"]
 
 
 async def test_job_seeker_plan_finds_judges_and_saves(db_session, log):
