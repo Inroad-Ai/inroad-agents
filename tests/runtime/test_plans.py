@@ -237,3 +237,31 @@ async def test_saver_skips_items_the_api_would_refuse():
     assert [m["domain"] for m in api.saved] == ["ok.example", "bad.example"]
     assert len(api.saved[0]["matched_role_title"]) <= 300
     assert api.saved[1]["matched_role_url"] is None
+
+
+def test_founder_terms_are_the_customer_type_names():
+    goal = {
+        "id": "g",
+        "journey": "founder",
+        "title": "Customers for Bookly",
+        "intent": {
+            "customer_types": [
+                {
+                    "id": "t1",
+                    "kind": "company",
+                    "name": "Dental clinics",
+                    "description": "Private dental practices",
+                    "signals": ["online booking"],
+                },
+                {
+                    "id": "t2",
+                    "kind": "company",
+                    "name": "Physiotherapy clinics",
+                    "description": "Physio practices",
+                    "signals": ["appointments"],
+                },
+            ]
+        },
+    }
+    plan = validate_plan(default_plan(goal, {}))
+    assert plan.missions[0].brief["terms"] == ["Dental clinics", "Physiotherapy clinics"]
