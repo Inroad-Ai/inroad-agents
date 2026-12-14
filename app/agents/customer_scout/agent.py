@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.agents.company_scout.agent import company_item
 from app.catalog.base import MissionContext, MissionResult, SubAgent
@@ -14,6 +14,13 @@ from app.catalog.base import MissionContext, MissionResult, SubAgent
 class Brief(BaseModel):
     terms: list[str] = Field(min_length=1, max_length=4)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+
+    @field_validator("country", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: object) -> object:
+        # Models write "" for "no country".
+        return None if value == "" else value
+
     limit: int = Field(default=15, ge=1, le=30)
 
 

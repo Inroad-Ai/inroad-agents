@@ -104,3 +104,16 @@ async def test_job_seeker_plan_finds_judges_and_saves(db_session, log):
         await db_session.execute(Mission.__table__.select().where(Mission.plan_id == row.id))
     ).all()
     assert {m.status for m in missions} == {"completed"}
+
+
+@pytest.mark.parametrize("agent", ["role_scout", "company_scout", "customer_scout"])
+def test_an_empty_country_means_no_country(agent):
+    from app.catalog.registry import CATALOG
+
+    brief = {
+        "role_scout": {"roles": ["x y"]},
+        "company_scout": {"query": "x y"},
+        "customer_scout": {"terms": ["x y"]},
+    }[agent]
+    parsed = CATALOG[agent].brief_model.model_validate({**brief, "country": ""})
+    assert parsed.country is None  # type: ignore[attr-defined]

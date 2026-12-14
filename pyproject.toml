@@ -49,5 +49,5 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "f
 
 [tool.mypy]
 python_version = "3.12"
-packages = ["app"]
+packages = ["app", "evals"]
 ignore_missing_imports = true
