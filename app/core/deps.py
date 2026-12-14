@@ -23,10 +23,10 @@ class Tools:
             await client.aclose()
 
 
-def build_tools() -> Tools:
+def build_tools(capability: str | None = None) -> Tools:
     api_client = InroadApiClient.from_settings()
     sourcing_client = SourcingClient.from_settings()
-    api = InroadApi(api_client)
+    api = InroadApi(api_client, capability)
     return Tools(
         api=api,
         sourcing=Sourcing(sourcing_client),

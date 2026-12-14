@@ -14,6 +14,16 @@ class Brief(BaseModel):
     limit: int = Field(default=10, ge=1, le=20)
 
 
+def _clip(value: Any, limit: int) -> str | None:
+    return str(value)[:limit] if value else None
+
+
+def _web_url(value: Any) -> str | None:
+    """inroad-api refuses any other scheme for the whole batch; drop it instead."""
+    url = str(value or "")
+    return url[:2000] if url.lower().startswith(("http://", "https://")) else None
+
+
 async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -> MissionResult:
     goal_id = ctx.goal.get("id")
     chosen = inputs[: brief.limit]
@@ -22,10 +32,10 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     matches = [
         {
             "domain": item["domain"],
-            "matched_role_title": item.get("matched_role_title"),
-            "matched_role_url": item.get("matched_role_url"),
+            "matched_role_title": _clip(item.get("matched_role_title"), 300),
+            "matched_role_url": _web_url(item.get("matched_role_url")),
             "fit_score": item.get("fit_score"),
-            "fit_reasons": item.get("fit_reasons", [])[:10],
+            "fit_reasons": [str(r)[:300] for r in item.get("fit_reasons", [])[:10]],
             "match_source": "agents",
         }
         for item in chosen

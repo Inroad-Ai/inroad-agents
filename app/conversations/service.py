@@ -13,8 +13,10 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agents.concierge.graph import MAX_STEPS, build_graph
 from app.agents.concierge.tools import TurnDeps, build_tools
+from app.connectors.base import ConnectorUnavailable
 from app.context import builder
 from app.conversations import approvals
+from app.conversations.locks import thread_lock
 from app.core.database import async_session_factory
 from app.core.deps import build_tools as build_connectors
 from app.core.logging import exception_fields
@@ -34,6 +36,21 @@ from app.streaming.events import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def error_code_for(exc: BaseException) -> str:
+    """inroad-api answers 409 when the person's own key for this role was
+    rejected earlier: they must fix it in Integrations, not retry."""
+    if isinstance(exc, ConnectorUnavailable) and exc.status == 409:
+        return "llm_user_key_rejected"
+    return "turn_failed"
+
+
+def _provider_rejected_key(exc: BaseException) -> bool:
+    status = getattr(exc, "status_code", None) or getattr(
+        getattr(exc, "response", None), "status_code", None
+    )
+    return status in (401, 403)
 
 
 def stream_key(thread_id: str, turn_id: str) -> str:
@@ -57,11 +74,33 @@ def _system_prompt(pack: builder.ContextPack, episodes: list[str]) -> str:
 
 
 async def run_turn(
-    state: Any, *, user_id: uuid.UUID, thread_id: str, turn_id: str, text: str
+    state: Any,
+    *,
+    user_id: uuid.UUID,
+    thread_id: str,
+    turn_id: str,
+    text: str,
+    capability: str | None = None,
 ) -> None:
     emitter = Emitter(state.event_log, stream_key(thread_id, turn_id))
     await emitter.emit(TurnStarted(turn_id=turn_id))
-    connectors = build_connectors()
+    async with thread_lock(state.redis, thread_id) as free:
+        if not free:
+            await emitter.emit(ErrorEvent(code="thread_busy"))
+            return
+        await _run_turn(state, emitter, user_id, thread_id, text, capability)
+
+
+async def _run_turn(
+    state: Any,
+    emitter: Emitter,
+    user_id: uuid.UUID,
+    thread_id: str,
+    text: str,
+    capability: str | None,
+) -> None:
+    connectors = build_connectors(capability)
+    choice = None
     try:
         async with async_session_factory() as db:
             pack = await builder.build(db, connectors.api, user_id)
@@ -93,17 +132,50 @@ async def run_turn(
         await emitter.emit(ErrorEvent(code="llm_not_configured"))
     except Exception as exc:  # noqa: BLE001 - the person sees a generic error event
         logger.warning("turn.failed", extra={"extra_fields": exception_fields(exc)})
-        await emitter.emit(ErrorEvent(code="turn_failed"))
+        code = error_code_for(exc)
+        if choice is not None and choice.source == "user" and _provider_rejected_key(exc):
+            # Mark it invalid in inroad-api, as outreach drafts do; never retry on ours.
+            code = "llm_user_key_rejected"
+            try:
+                await connectors.api.key_rejected(user_id, AgentRole.CONCIERGE.value)
+            except Exception as mark_exc:  # noqa: BLE001
+                logger.warning(
+                    "turn.key_mark_failed", extra={"extra_fields": exception_fields(mark_exc)}
+                )
+        await emitter.emit(ErrorEvent(code=code))
     finally:
         await connectors.aclose()
 
 
 async def resume(
-    state: Any, *, user_id: uuid.UUID, thread_id: str, turn_id: str, approval_id: str, approve: bool
+    state: Any,
+    *,
+    user_id: uuid.UUID,
+    thread_id: str,
+    turn_id: str,
+    approval_id: str,
+    approve: bool,
+    capability: str | None = None,
 ) -> None:
     emitter = Emitter(state.event_log, stream_key(thread_id, turn_id))
     await emitter.emit(TurnStarted(turn_id=turn_id))
-    connectors = build_connectors()
+    async with thread_lock(state.redis, thread_id) as free:
+        if not free:
+            await emitter.emit(ErrorEvent(code="thread_busy"))
+            return
+        await _resume(state, emitter, user_id, thread_id, approval_id, approve, capability)
+
+
+async def _resume(
+    state: Any,
+    emitter: Emitter,
+    user_id: uuid.UUID,
+    thread_id: str,
+    approval_id: str,
+    approve: bool,
+    capability: str | None,
+) -> None:
+    connectors = build_connectors(capability)
     try:
         approval = await approvals.take(state.redis, user_id=user_id, approval_id=approval_id)
         if approval is None:
@@ -111,7 +183,9 @@ async def resume(
             return
         kind, payload = approval["kind"], approval["payload"]
         async with async_session_factory() as db:
-            note = await _carry_out(db, state, emitter, connectors, user_id, kind, payload, approve)
+            note = await _carry_out(
+                db, state, emitter, connectors, user_id, kind, payload, approve, capability
+            )
             await db.commit()
         await emitter.emit(BlockEvent(block={"kind": "text", "text": note}))
         # The thread remembers the decision, so the next turn knows it.
@@ -146,6 +220,7 @@ async def _carry_out(
     kind: str,
     payload: dict[str, Any],
     approve: bool,
+    capability: str | None = None,
 ) -> str:
     if kind == "remember_fact":
         fact = await memory_repository.decide(
@@ -175,6 +250,7 @@ async def _carry_out(
             goal_id=uuid.UUID(payload["goal_id"]),
             run_id=None,
             trigger="ask_inroad",
+            capability=capability,
         )
         await emitter.emit(
             WorkflowStarted(

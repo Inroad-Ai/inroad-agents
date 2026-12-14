@@ -3,7 +3,7 @@ own data, one search per customer term."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -12,7 +12,9 @@ from app.catalog.base import MissionContext, MissionResult, SubAgent
 
 
 class Brief(BaseModel):
-    terms: list[str] = Field(min_length=1, max_length=4)
+    terms: list[Annotated[str, Field(min_length=2, max_length=100)]] = Field(
+        min_length=1, max_length=4
+    )
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
 
     @field_validator("country", mode="before")

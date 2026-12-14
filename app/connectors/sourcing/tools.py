@@ -22,7 +22,9 @@ class Sourcing:
         if response.status_code == 404:
             return None
         if response.status_code >= 400:
-            raise ConnectorUnavailable(f"inroad-sourcing answered {response.status_code}")
+            raise ConnectorUnavailable(
+                f"inroad-sourcing answered {response.status_code}", status=response.status_code
+            )
         return response.json()
 
     async def search_companies(

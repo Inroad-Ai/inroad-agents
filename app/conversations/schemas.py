@@ -11,6 +11,7 @@ class MessageIn(BaseModel):
     user_id: uuid.UUID
     text: str = Field(min_length=1, max_length=4000)
     goal_id: uuid.UUID | None = None
+    capability: str | None = Field(default=None, max_length=100)
 
 
 class ResumeIn(BaseModel):
@@ -18,6 +19,7 @@ class ResumeIn(BaseModel):
     approval_id: str = Field(min_length=1, max_length=100)
     decision: Literal["approve", "reject"]
     edits: dict[str, Any] | None = None
+    capability: str | None = Field(default=None, max_length=100)
 
 
 class ThreadOut(BaseModel):

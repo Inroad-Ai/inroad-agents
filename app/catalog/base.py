@@ -34,6 +34,7 @@ class MissionResult:
     summary: str
     sources: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
+    failed: bool = False
 
 
 RunFn = Callable[[MissionContext, Any, list[dict[str, Any]]], Awaitable[MissionResult]]

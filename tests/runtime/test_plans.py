@@ -117,3 +117,123 @@ def test_an_empty_country_means_no_country(agent):
     }[agent]
     parsed = CATALOG[agent].brief_model.model_validate({**brief, "country": ""})
     assert parsed.country is None  # type: ignore[attr-defined]
+
+
+def test_all_failed_or_failed_save_is_a_failed_plan():
+    from app.catalog.base import MissionResult
+    from app.runs.service import outcome_of
+
+    ok, bad = MissionResult(items=[], summary="ok"), MissionResult([], "x", failed=True)
+    assert outcome_of({"m1": bad, "m2": bad}, set()) == ("failed", "missions_failed")
+    assert outcome_of({"m1": ok, "m4": bad}, {"m4"}) == ("failed", "save_failed")
+    assert outcome_of({"m1": ok, "m2": bad}, set()) == ("completed", None)
+
+
+def test_saver_must_come_after_a_fit_judge():
+    with pytest.raises(InvalidPlan):
+        validate_plan(
+            _plan(
+                MissionSpec(id="m1", agent="company_scout", brief={"query": "fintech"}),
+                MissionSpec(id="m2", agent="match_saver", after=["m1"]),
+            )
+        )
+    with pytest.raises(InvalidPlan):
+        validate_plan(_plan(MissionSpec(id="m1", agent="match_saver")))
+
+
+def test_brief_terms_are_bounded():
+    with pytest.raises(InvalidPlan):
+        validate_plan(_plan(MissionSpec(id="m1", agent="customer_scout", brief={"terms": ["x"]})))
+    with pytest.raises(InvalidPlan):
+        validate_plan(_plan(MissionSpec(id="m1", agent="role_scout", brief={"roles": ["r" * 200]})))
+
+
+async def test_fit_judge_drops_an_irrelevant_hiring_company():
+    from app.agents.fit_judge.agent import Brief, run
+    from app.catalog.base import MissionContext
+
+    ctx = MissionContext(
+        user_id=uuid.uuid4(),
+        goal={},
+        profile={},
+        saved_domains=frozenset(),
+        sourcing=None,
+        api=None,
+    )  # type: ignore[arg-type]
+    items = [
+        {
+            "domain": "bakery.example",
+            "name": "Bakery",
+            "industry": "Bread",
+            "open_jobs": 3,
+            "source": "s",
+        },
+        {
+            "domain": "pay.example",
+            "name": "Pay",
+            "industry": "Payments software",
+            "open_jobs": 1,
+            "source": "s",
+        },
+        {
+            "domain": "qa.example",
+            "matched_role_title": "Sales Engineer",
+            "open_jobs": 1,
+            "source": "s",
+        },
+    ]
+    brief = Brief(target_roles=["QA Engineer"], terms=["payments"])
+    kept = {i["domain"] for i in (await run(ctx, brief, items)).items}
+    assert kept == {"pay.example"}
+
+
+async def test_customer_match_needs_more_than_the_search_term():
+    from app.agents.fit_judge.agent import Brief, run
+    from app.catalog.base import MissionContext
+
+    ctx = MissionContext(
+        user_id=uuid.uuid4(),
+        goal={},
+        profile={},
+        saved_domains=frozenset(),
+        sourcing=None,
+        api=None,
+    )  # type: ignore[arg-type]
+    item = {
+        "domain": "x.example",
+        "name": "Xco",
+        "industry": "Logistics",
+        "matched_term": "dental clinics",
+        "source": "s",
+    }
+    result = await run(ctx, Brief(terms=["dental clinics"], min_score=50), [item])
+    assert result.items == []
+
+
+async def test_saver_skips_items_the_api_would_refuse():
+    from app.agents.match_saver.agent import Brief, run
+    from app.catalog.base import MissionContext
+
+    goal_id = uuid.uuid4()
+    api = FakeApi(goal_id)
+    ctx = MissionContext(
+        user_id=uuid.uuid4(),
+        goal={"id": str(goal_id)},
+        profile={},
+        saved_domains=frozenset(),
+        sourcing=None,
+        api=api,
+    )  # type: ignore[arg-type]
+    items = [
+        {
+            "domain": "ok.example",
+            "matched_role_url": "https://jobs.example/1",
+            "matched_role_title": "T" * 400,
+            "fit_score": 70,
+        },
+        {"domain": "bad.example", "matched_role_url": "javascript:alert(1)", "fit_score": 70},
+    ]
+    await run(ctx, Brief(), items)
+    assert [m["domain"] for m in api.saved] == ["ok.example", "bad.example"]
+    assert len(api.saved[0]["matched_role_title"]) <= 300
+    assert api.saved[1]["matched_role_url"] is None

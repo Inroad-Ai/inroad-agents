@@ -12,6 +12,7 @@ class PlanCreate(BaseModel):
     journey: str = Field(max_length=40)
     kind: str = Field(max_length=60)
     trigger: str = Field(default="run_started", max_length=40)
+    capability: str | None = Field(default=None, max_length=100)
 
 
 class PlanCreated(BaseModel):

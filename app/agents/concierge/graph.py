@@ -29,11 +29,23 @@ MAX_STEPS = 16  # LangGraph recursion limit: about 7 tool rounds per turn
 
 def recent(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
     """The last HISTORY messages, starting at a person's message so a tool
-    result is never sent without the call it answers."""
+    result is never sent without the call it answers. A tool call left without
+    its results (a turn cut off mid-way) is dropped: providers refuse it, and
+    keeping it would break every later turn on the thread."""
     start = max(0, len(messages) - HISTORY)
     while start < len(messages) and not isinstance(messages[start], HumanMessage):
         start += 1
-    return list(messages[start:])
+    window = list(messages[start:])
+    answered = {m.tool_call_id for m in window if isinstance(m, ToolMessage)}
+    return [
+        m
+        for m in window
+        if not (
+            isinstance(m, AIMessage)
+            and m.tool_calls
+            and any(call["id"] not in answered for call in m.tool_calls)
+        )
+    ]
 
 
 def build_graph(

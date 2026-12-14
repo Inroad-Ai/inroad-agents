@@ -11,21 +11,36 @@ from app.connectors.inroad_api.client import InroadApiClient
 READ, WRITE = "tools:read", "tools:write"
 
 
+READ_KEYS = "llm:keys"
+
+
 class InroadApi:
-    def __init__(self, client: InroadApiClient) -> None:
+    """Every call carries the capability inroad-api minted for this turn or
+    run; without it inroad-api acts for nobody."""
+
+    def __init__(self, client: InroadApiClient, capability: str | None = None) -> None:
         self._client = client
+        self._capability = capability
+
+    def with_capability(self, capability: str | None) -> InroadApi:
+        return InroadApi(self._client, capability)
 
     async def _json(self, method: str, path: str, *, scope: str, **kwargs: Any) -> Any:
-        response = await self._client.request(method, path, scope=scope, **kwargs)
+        headers = {"X-Inroad-Capability": self._capability} if self._capability else None
+        response = await self._client.request(method, path, scope=scope, headers=headers, **kwargs)
         if response.status_code >= 400:
-            raise ConnectorUnavailable(f"inroad-api answered {response.status_code}")
+            raise ConnectorUnavailable(
+                f"inroad-api answered {response.status_code}", status=response.status_code
+            )
         return response.json() if response.content else None
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
         return await self._json("GET", f"/internal/v1/users/{user_id}/context", scope=READ)
 
     async def llm_choice(self, user_id: uuid.UUID, purpose: str) -> dict[str, Any]:
-        return await self._json("GET", f"/internal/v1/users/{user_id}/llm/{purpose}", scope=READ)
+        return await self._json(
+            "GET", f"/internal/v1/users/{user_id}/llm/{purpose}", scope=READ_KEYS
+        )
 
     async def key_rejected(self, user_id: uuid.UUID, purpose: str) -> None:
         await self._json(

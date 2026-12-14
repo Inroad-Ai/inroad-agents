@@ -97,6 +97,7 @@ async def resume(
             turn_id=turn_id,
             approval_id=body.approval_id,
             approve=body.decision == "approve",
+            capability=body.capability,
         )
     )
     return sse_response(sse_stream(state.event_log, service.stream_key(thread_id, turn_id), None))

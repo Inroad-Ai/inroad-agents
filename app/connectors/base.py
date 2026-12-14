@@ -29,7 +29,11 @@ MAX_ATTEMPTS = 3
 
 class ConnectorUnavailable(RuntimeError):
     """The service could not be reached or kept failing. Never carries the
-    upstream body, which can echo user data or internals."""
+    upstream body, which can echo user data or internals; only its status."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class _Retryable(Exception):
@@ -81,6 +85,7 @@ class ServiceClient:
         json: Any = None,
         params: dict[str, Any] | None = None,
         idempotent: bool | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id)."""
         _check_path(path)
@@ -104,7 +109,7 @@ class ServiceClient:
                         path,
                         json=json,
                         params=params,
-                        headers={"Authorization": f"Bearer {token}"},
+                        headers={**(headers or {}), "Authorization": f"Bearer {token}"},
                     )
                     if response.status_code in retry_statuses:
                         raise _Retryable

@@ -32,6 +32,7 @@ async def create_plan(
         goal_id=body.goal_id,
         run_id=body.run_id,
         trigger=body.trigger,
+        capability=body.capability,
     )
     return PlanCreated(plan_id=plan_id)
 

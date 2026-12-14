@@ -1,6 +1,6 @@
 """agents schema
 
-Revision ID: 0001
+Revision ID: c440ad6afa7d
 Revises: 
 Create Date: 2026-12-14 21:53:15.838554
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = '0001'
+revision: str = 'c440ad6afa7d'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

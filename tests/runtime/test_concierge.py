@@ -116,3 +116,44 @@ async def test_approval_is_taken_once_and_only_by_its_owner(redis):
     assert await approvals.take(redis, user_id=uuid.uuid4(), approval_id=approval_id) is None
     assert await approvals.take(redis, user_id=owner, approval_id=approval_id) is not None
     assert await approvals.take(redis, user_id=owner, approval_id=approval_id) is None
+
+
+def test_history_drops_a_tool_call_left_without_its_result():
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    from app.agents.concierge.graph import recent
+
+    dangling = AIMessage("", tool_calls=[{"name": "x", "args": {}, "id": "c9"}])
+    answered = AIMessage("", tool_calls=[{"name": "x", "args": {}, "id": "c1"}])
+    kept = recent(
+        [
+            HumanMessage("a"),
+            answered,
+            ToolMessage("r", tool_call_id="c1"),
+            AIMessage("done"),
+            HumanMessage("b"),
+            dangling,
+            HumanMessage("c"),
+        ]
+    )
+    assert dangling not in kept
+    assert answered in kept
+
+
+async def test_one_turn_at_a_time_per_thread(redis):
+    from app.conversations.locks import thread_lock
+
+    async with thread_lock(redis, "thread-1") as first:
+        assert first
+        async with thread_lock(redis, "thread-1") as second:
+            assert not second
+    async with thread_lock(redis, "thread-1") as again:
+        assert again
+
+
+def test_a_rejected_key_is_its_own_error_code():
+    from app.connectors.base import ConnectorUnavailable
+    from app.conversations.service import error_code_for
+
+    assert error_code_for(ConnectorUnavailable("x", status=409)) == "llm_user_key_rejected"
+    assert error_code_for(RuntimeError("x")) == "turn_failed"

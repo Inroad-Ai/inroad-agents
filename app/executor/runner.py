@@ -56,13 +56,13 @@ async def run_plan(
             results[mission.id] = result
         except Exception as exc:  # noqa: BLE001 - one failed mission is recorded, the plan goes on
             logger.warning("mission.failed", extra={"extra_fields": exception_fields(exc)})
-            results[mission.id] = MissionResult(items=[], summary="failed")
+            results[mission.id] = MissionResult(items=[], summary="failed", failed=True)
 
     for wave in _waves(plan):
         await asyncio.gather(*(one(m) for m in wave))
         for mission in wave:
             result = results[mission.id]
-            status = "failed" if result.summary == "failed" else "completed"
+            status = "failed" if result.failed else "completed"
             await repository.finish_mission(
                 db,
                 user_id=ctx.user_id,

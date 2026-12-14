@@ -32,6 +32,7 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
     """Unknown agents, bad briefs (limits above the agent's cap included),
     unknown or forward dependencies and cycles are all refused."""
     seen: set[str] = set()
+    agents: dict[str, str] = {}
     for mission in plan.missions:
         agent = CATALOG.get(mission.agent)
         if agent is None:
@@ -46,5 +47,11 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
             agent.brief_model.model_validate(mission.brief)
         except ValidationError as exc:
             raise InvalidPlan(f"bad brief for {mission.id}") from exc
+        if mission.agent == "match_saver":
+            # Saving writes to the person's goal: only judged, critic-checked fits.
+            kinds = {agents[dep] for dep in mission.after}
+            if kinds != {"fit_judge"}:
+                raise InvalidPlan(f"{mission.id} must save only after fit_judge")
+        agents[mission.id] = mission.agent
         seen.add(mission.id)
     return plan

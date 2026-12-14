@@ -35,6 +35,8 @@ service or repository by name, never by reaching into its tables.
 
 - All tables live in schema `agents`. Migrations through Alembic only; the one exception is
   the LangGraph checkpointer's own `setup()`, which runs with `search_path=agents`.
+- New migrations use Alembic's random revision ids (`uv run alembic revision --autogenerate
+  -m "..."`), as the other repos do. Never sequential numbers like `0001`.
 - Every table holding user data has `user_id UUID NOT NULL` from its first migration, and every
   query on it filters by `user_id`. `DELETE /v1/users/{id}` erases a user, chat checkpoints
   included.
