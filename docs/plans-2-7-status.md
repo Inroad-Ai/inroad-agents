@@ -28,7 +28,7 @@ Everything is committed locally on feature branches. Nothing is pushed, and no `
 3. **The plan executor is a small async runner** that works through missions in dependency waves. LangGraph runs the Concierge.
 4. **Founder runs are not handed off yet.** Ali's pipeline still runs them. Founder goals work in agents through the founder playbook (Customer Scout over our data) and in Ask Inroad. Handing them off needs an internal "save founder results" tool in inroad-api.
 5. **No `general` journey was added to inroad-api** (it needs your approval). Agents already has a `general` playbook for any goal whose journey it doesn't know.
-6. **The planner uses function calling, not strict JSON schema.** Free-form briefs are rejected by strict mode, and the validator checks every brief instead.
+6. **Structured output is picked per provider** (`app/llm/factory.structured`): JSON schema for Gemini, whose function calls send nested objects as JSON text, and function calling for OpenAI-compatible providers, whose strict mode refuses free-form briefs. The validator checks every brief either way.
 7. **Turn streams are keyed by thread and turn,** so a replay can only read turns of a thread the user owns.
 
 ## After review and live evaluation (15 December)
@@ -40,15 +40,24 @@ A fresh review found 3 critical issues (fixed):
 
 It also found important issues in plan clean-up, fit scoring, saves, thread concurrency, rejected keys, search speed and goal priority, all fixed. Live scenarios then found eight more bugs, all fixed. See `evals/EVALUATION.md`.
 
+## Gemini, memory, prompts and the daily loop (15 December)
+
+- **Gemini is the platform provider** (`gemini-3.5-flash`, readers on `gemini-3.5-flash-lite`). Every provider's output is read through `app/llm/output.text_of` and its errors through `app/llm/errors` (`llm_rate_limited`, rejected keys), so the web shows a plain message per error code.
+- **The Concierge remembers earlier chats:** each thread keeps a short summary (written after the turn, outside the thread lock), and a new chat sees the latest five as data, not instructions. Empty searches widen by dropping filters and say so.
+- **Prompts rewritten:** the Concierge (intent, how to search, how to answer, goals and memory) and the planner (what each sub-agent is for, how to choose terms).
+- **Agent matches fill Today:** inroad-api researches the best six of each save, two at a time (`research_agent_matches`), as the fixed pipeline does. Every playbook now ends with the saver.
+- **Daily review, Boardy-style, off by default** (`INROAD_AGENTS_DAILY_REVIEW_ENABLED` in inroad-api): each user with an active goal is handed to agents once a day. For each goal, most important first, agents starts a new search when the last is a week old and asks for the day's drafts (3 for the top goal, 1 for the next two): a first message for new companies with a contact, a follow-up where a sent message went quiet. Drafts wait in Review; nothing is sent. Each goal leaves an episode that Ask Inroad reads.
+- **Goal reorder for users:** `POST /api/goals/order` in inroad-api.
+
 ## Deferred (next steps)
 
-- Goal-change events from inroad-api to agents, re-planning on them, and a daily review cron.
-- The founder hand-off, described in decision 4.
-- A user-facing goal reorder endpoint and drag-to-reorder in the web app. Today only the internal reorder exists, through Ask Inroad's approval.
-- Web: the Ask thread list from the server (the API exists, the web still keeps it locally), and following a started plan's progress (`/api/ask/plans/{id}/events` exists).
-- Thread summaries for long chats, and pgvector semantic memory.
+- Re-planning on goal changes. Goal creation and profile changes already start a run that is handed off; an edit to a goal's intent does not yet.
+- The founder hand-off (decision 4): it needs an inroad-api tool to save founder results (buyers, emails, proof), or Ali's results screen loses them.
+- Drag-to-reorder in the web app (the endpoint exists).
+- Web: the Ask thread list and history from the server (the browser keeps threads today; the server keeps the history the model reads), and following a started plan's progress (`/api/ask/plans/{id}/events` exists).
+- pgvector semantic memory.
 - Account deletion in inroad-api, which should then call `agents_client.delete_user`.
 - Planner stability: keep the better of the planner's plan and the default plan (see evals/EVALUATION.md).
-- Founder ranking signals, and saving founder results to inroad-api.
-- Trigram indexes for company search (needs the `pg_trgm` extension in the shared database).
-- Tests for inroad-api's internal tools were written after the code, not before.
+- Founder ranking signals.
+- Company search speed: 60 ms for common words, about 0.7 s for rare ones over 287k rows. A trigram index needs the query rewritten (one condition per word) as well as `pg_trgm`.
+- Tests for inroad-api's internal tools were written after the code, not before (the newer ones were written first).
