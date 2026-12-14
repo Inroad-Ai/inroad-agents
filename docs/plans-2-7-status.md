@@ -31,6 +31,15 @@ Everything is committed locally on feature branches. Nothing is pushed, and no `
 6. **The planner uses function calling, not strict JSON schema.** Free-form briefs are rejected by strict mode, and the validator checks every brief instead.
 7. **Turn streams are keyed by thread and turn,** so a replay can only read turns of a thread the user owns.
 
+## After review and live evaluation (15 December)
+
+A fresh review found 3 critical issues (fixed):
+- inroad-api's internal tools, the decrypted-key read included, accepted any user. They now need a per-user capability minted for each Ask turn or hand-off, and key reads need `llm:keys`.
+- Handed-off runs showed no matches.
+- Agent model roles failed the database check.
+
+It also found important issues in plan clean-up, fit scoring, saves, thread concurrency, rejected keys, search speed and goal priority, all fixed. Live scenarios then found eight more bugs, all fixed. See `evals/EVALUATION.md`.
+
 ## Deferred (next steps)
 
 - Goal-change events from inroad-api to agents, re-planning on them, and a daily review cron.
@@ -39,5 +48,7 @@ Everything is committed locally on feature branches. Nothing is pushed, and no `
 - Web: the Ask thread list from the server (the API exists, the web still keeps it locally), and following a started plan's progress (`/api/ask/plans/{id}/events` exists).
 - Thread summaries for long chats, and pgvector semantic memory.
 - Account deletion in inroad-api, which should then call `agents_client.delete_user`.
-- Job search is a single phrase match (ILIKE). Word-level search would find more roles.
+- Planner stability: keep the better of the planner's plan and the default plan (see evals/EVALUATION.md).
+- Founder ranking signals, and saving founder results to inroad-api.
+- Trigram indexes for company search (needs the `pg_trgm` extension in the shared database).
 - Tests for inroad-api's internal tools were written after the code, not before.
