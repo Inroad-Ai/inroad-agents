@@ -19,7 +19,7 @@ from app.context import builder
 from app.conversations import approvals
 from app.conversations import repository as conversations_repository
 from app.conversations.locks import thread_lock
-from app.conversations.summary import summarize
+from app.conversations.summary import MAX_CHARS, summarize
 from app.core.database import async_session_factory
 from app.core.deps import build_tools as build_connectors
 from app.core.logging import exception_fields
@@ -75,7 +75,7 @@ def _system_prompt(
         facts=json.dumps([{k: f[k] for k in ("section", "key", "value")} for f in pack.facts])
         or "none yet",
         episodes="\n".join(f"- {e}" for e in episodes) or "none yet",
-        earlier="\n".join(f"- {e}" for e in earlier or []) or "none yet",
+        earlier="\n".join(f"- {e[:MAX_CHARS]}" for e in earlier or []) or "none yet",
         saved=", ".join(sorted(pack.saved_domains)[:30]) or "none yet",
         today=date.today().isoformat(),
     ).text
