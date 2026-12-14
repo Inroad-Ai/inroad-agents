@@ -67,16 +67,36 @@ class InroadApi:
         )
 
     async def draft_today(
-        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, limit: int
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        limit: int,
+        domains: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Starts drafts for the goal's top Today items; they wait in Review."""
+        """Starts drafts for the goal's top Today items (only these companies,
+        when given); they wait in Review."""
+        payload: dict[str, Any] = {"limit": limit}
+        if domains is not None:
+            payload["domains"] = domains
         body = await self._json(
             "POST",
             f"/internal/v1/users/{user_id}/goals/{goal_id}/drafts",
             scope=WRITE,
-            json={"limit": limit},
+            json=payload,
         )
         return list(body["started"])
+
+    async def company_status(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
+    ) -> list[dict[str, Any]]:
+        """Whether each company is researched yet and has someone to write to."""
+        body = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/status",
+            scope=READ,
+            params=[("domain", d) for d in domains],
+        )
+        return list(body["items"])
 
     async def save_matches(
         self,

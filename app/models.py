@@ -5,6 +5,7 @@ from app.conversations.models import Conversation
 from app.core.models import Base
 from app.events.models import GoalEvent
 from app.memory.models import Episode, MemoryFact
+from app.projects.models import Project
 from app.runs.models import Artifact, Mission, Plan
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "MemoryFact",
     "Mission",
     "Plan",
+    "Project",
 ]

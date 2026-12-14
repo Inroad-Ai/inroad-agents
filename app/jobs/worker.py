@@ -13,6 +13,8 @@ from app.jobs.daily_review import daily_review_job
 from app.jobs.delete_old_conversations import cron_job as delete_old_conversations_cron
 from app.jobs.recover_plans import cron_job, recover_plans
 from app.jobs.run_plan import run_plan_job
+from app.jobs.run_project import cron_job as requeue_projects_cron
+from app.jobs.run_project import run_project_job
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
@@ -20,10 +22,10 @@ async def _on_startup(ctx: dict[str, Any]) -> None:
 
 
 class WorkerSettings:
-    functions = [recover_plans, run_plan_job, daily_review_job]
+    functions = [recover_plans, run_plan_job, daily_review_job, run_project_job]
     # A plan's lease is 15 minutes; the job may not outlive it.
     job_timeout = 15 * 60
-    cron_jobs = [cron_job(), delete_old_conversations_cron()]
+    cron_jobs = [cron_job(), delete_old_conversations_cron(), requeue_projects_cron()]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

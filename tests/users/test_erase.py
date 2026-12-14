@@ -17,10 +17,11 @@ from app.core.security.service_auth import get_service_auth
 from app.events.models import GoalEvent
 from app.main import app
 from app.memory.models import Episode, MemoryFact
+from app.projects.models import Project
 from app.runs.models import Artifact, Mission, Plan
 from tests.support.service_tokens import Issuer, bearer
 
-TABLES = (Plan, Mission, Artifact, MemoryFact, Episode, GoalEvent, Conversation)
+TABLES = (Plan, Mission, Artifact, MemoryFact, Episode, GoalEvent, Conversation, Project)
 STRANGER = Issuer("inroad-web", "k-web")
 
 
@@ -49,6 +50,9 @@ async def _seed(db, user_id: uuid.UUID, thread_id: str) -> None:
             Episode(user_id=user_id, summary="tried"),
             GoalEvent(user_id=user_id, goal_id=uuid.uuid4(), kind="created"),
             Conversation(user_id=user_id, thread_id=thread_id),
+            Project(
+                user_id=user_id, goal_id=uuid.uuid4(), name="p", request="r", journey="job_seeker"
+            ),
         ]
     )
     await db.flush()

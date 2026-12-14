@@ -1,0 +1,166 @@
+"""A project runs in the background step by step (find, research, people,
+draft), stops for the person's approval at review, and never sends anything.
+Each step is safe to run again, so a restart picks up where it stopped."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+
+from app.projects import repository, service
+from tests.runtime.fakes import FakeApi, FakeSourcing
+
+
+class _Arq:
+    def __init__(self) -> None:
+        self.jobs: list[tuple[Any, ...]] = []
+
+    async def enqueue_job(self, name: str, *args: Any, **kwargs: Any) -> None:
+        self.jobs.append((name, *args, kwargs.get("_defer_by")))
+
+
+class _Api(FakeApi):
+    def __init__(self, researched: bool = True) -> None:
+        super().__init__(uuid.uuid4())
+        self.researched = researched
+        self.drafted: list[list[str]] = []
+
+    async def company_status(self, user_id: uuid.UUID, goal_id: Any, domains: list[str]):
+        return [
+            {"domain": d, "researched": self.researched, "has_contact": d != "b.example"}
+            for d in domains
+        ]
+
+    async def draft_today(self, user_id, goal_id, limit, domains=None):
+        self.drafted.append(list(domains or []))
+        return [{"domain": d, "kind": "reach_out", "sequence_index": 0} for d in domains or []]
+
+
+FOUND = [
+    {"domain": "a.example", "name": "A", "fit_score": 80},
+    {"domain": "b.example", "name": "B", "fit_score": 70},
+]
+
+
+@pytest.fixture
+def found(monkeypatch):
+    async def search(db, log, project, capability, request):
+        return list(FOUND)
+
+    monkeypatch.setattr(service, "_run_search", search)
+
+
+def _goal(journey: str = "job_seeker") -> dict[str, Any]:
+    return {"id": str(uuid.uuid4()), "journey": journey, "title": "Backend job", "status": "active"}
+
+
+async def _run(db, log, redis, api, project, limit=10) -> list[str]:
+    outcomes: list[str] = []
+    for _ in range(limit):
+        outcome = await service.advance(db, log, redis, api, FakeSourcing(), project)
+        outcomes.append(outcome)
+        if outcome != "next":
+            break
+    return outcomes
+
+
+async def test_a_project_walks_every_step_and_stops_for_review(db_session, log, redis, found):
+    user, arq, api = uuid.uuid4(), _Arq(), _Api()
+    project = await service.create(
+        db_session,
+        arq,
+        redis,
+        user_id=user,
+        goal=_goal(),
+        request="Find 2 more like Acme",
+        capability="c",
+    )
+    assert arq.jobs[0][:3] == ("run_project_job", str(project.id), str(user))
+
+    assert (await _run(db_session, log, redis, api, project))[-1] == "stop"
+
+    assert (project.status, project.step) == ("waiting", "review")
+    assert api.drafted == [["a.example"]]  # only where research found a person
+    assert "1 draft" in (project.note or "") and "Review" in (project.note or "")
+
+
+async def test_research_waits_and_tries_again_later(db_session, log, redis, found):
+    user, api = uuid.uuid4(), _Api(researched=False)
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    assert (await _run(db_session, log, redis, api, project))[-1] == "later"
+    assert project.step == "research" and project.status == "running"
+
+
+async def test_a_paused_project_does_not_move_until_resumed(db_session, log, redis, found):
+    user, arq, api = uuid.uuid4(), _Arq(), _Api()
+    project = await service.create(
+        db_session, arq, redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await service.pause(db_session, user_id=user, project_id=project.id)
+    assert await service.advance(db_session, log, redis, api, FakeSourcing(), project) == "stop"
+    assert project.step == "find"
+
+    await service.resume(
+        db_session, arq, redis, user_id=user, project_id=project.id, capability="c2"
+    )
+    assert project.status == "running" and arq.jobs[-1][0] == "run_project_job"
+
+
+async def test_approval_only_finishes_a_waiting_project(db_session, log, redis, found):
+    user, api = uuid.uuid4(), _Api()
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    assert await service.approve(db_session, user_id=user, project_id=project.id) is None
+    await _run(db_session, log, redis, api, project)
+    approved = await service.approve(db_session, user_id=user, project_id=project.id)
+    assert approved is not None and approved.status == "done" and approved.approved_at
+
+
+async def test_a_founder_project_saves_customers_and_goes_to_review(db_session, log, redis, found):
+    user, api = uuid.uuid4(), _Api()
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal("founder"), request="x", capability="c"
+    )
+    await _run(db_session, log, redis, api, project)
+    assert (project.status, project.step) == ("waiting", "review") and api.drafted == []
+
+
+async def test_without_a_capability_the_project_waits_for_resume(db_session, log, redis, found):
+    user = uuid.uuid4()
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await redis.flushdb()
+    assert await service.advance(db_session, log, redis, _Api(), FakeSourcing(), project) == "stop"
+    assert project.status == "paused" and "Resume" in (project.note or "")
+
+
+async def test_a_project_is_only_its_owners(db_session, redis, found):
+    user = uuid.uuid4()
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    assert await repository.get(db_session, user_id=uuid.uuid4(), project_id=project.id) is None
+    assert [p.id for p in await repository.list_for_user(db_session, user_id=user)] == [project.id]
+
+
+async def test_a_running_project_is_picked_up_again_after_a_restart(db_session, redis, found):
+    from app.jobs import run_project
+
+    user, arq = uuid.uuid4(), _Arq()
+    project = await service.create(
+        db_session, arq, redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="y", capability="c"
+    )
+    await service.pause(db_session, user_id=user, project_id=project.id)
+    again = _Arq()
+
+    assert await run_project.requeue_running(db_session, again) == 1
+    assert again.jobs[0][0] == "run_project_job"
