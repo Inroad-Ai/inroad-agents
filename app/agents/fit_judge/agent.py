@@ -37,18 +37,20 @@ def home_country(location: str | None) -> str | None:
 
 
 def place_fits(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:
-    """Whether the person could take this role where it is, as inroad-api's
-    fit rules judge it. Unknown country or workplace is not proof against."""
+    """Whether the person could take this role where it is, following
+    inroad-api's `match_fit.location_fit` (what Today uses): onsite or hybrid
+    in their home country, remote when open to remote. Relocation passes here;
+    inroad-api also wants a relocation offer, which agents can't see."""
     prefs = set((profile or {}).get("work_preference") or [])
     if not prefs or "relocation" in prefs:
         return True
     workplace, country = item.get("workplace_type"), item.get("country")
-    if workplace == "remote":
-        return "remote" in prefs
-    if prefs == {"remote"}:
-        return workplace is None
     home = home_country((profile or {}).get("location"))
-    return not (home and country and country != home)
+    if not home:
+        return False
+    if prefs & {"onsite", "hybrid"} and country == home and workplace != "remote":
+        return True
+    return "remote" in prefs and workplace == "remote"
 
 
 def score(

@@ -1,6 +1,7 @@
 """A role only fits when its place suits the person, as inroad-api's own fit
-rules (and so Today) judge it: onsite or hybrid work in their country, remote
-only for someone open to remote, anywhere for someone open to relocating."""
+rules (`match_fit.location_fit`, and so Today) judge it: onsite or hybrid work
+in their country, remote for someone open to remote, elsewhere for someone open
+to relocating (inroad-api also wants a relocation offer, which agents can't see)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ def _role(country: str | None, workplace: str | None) -> dict:
     [
         (["onsite"], _role("DE", "onsite"), True),
         (["onsite"], _role("US", "onsite"), False),
-        (["onsite"], _role(None, None), True),  # unknown is not proof it doesn't suit
+        (["onsite"], _role(None, None), False),  # inroad-api needs the place known
+        (["onsite"], _role("DE", "remote"), False),
         (["onsite"], _role("US", "remote"), False),
         (["remote"], _role("US", "remote"), True),
         (["remote"], _role("DE", "onsite"), False),
@@ -38,6 +40,11 @@ def test_a_role_fits_only_where_the_person_can_work(prefs, role, fits):
     profile = {"location": "Berlin, DE", "work_preference": prefs}
     value, reasons = score(role, BRIEF, profile)
     assert (value > 0) is fits
+
+
+def test_remote_needs_a_known_home_country():
+    profile = {"location": "Somewhere", "work_preference": ["remote"]}
+    assert score(_role("US", "remote"), BRIEF, profile)[0] == 0
 
 
 def test_without_a_profile_place_is_not_judged():
