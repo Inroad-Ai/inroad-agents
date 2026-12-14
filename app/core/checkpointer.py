@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit, urlunsplit
 
+from fastapi import Request
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from app.core.models import SCHEMA
@@ -36,3 +37,9 @@ async def open_checkpointer(
 async def delete_threads(saver: AsyncPostgresSaver, thread_ids: Iterable[str]) -> None:
     for thread_id in thread_ids:
         await saver.adelete_thread(thread_id)
+
+
+def get_checkpointer(request: Request) -> AsyncPostgresSaver:
+    """The saver the app opened at startup (overridden in tests)."""
+    saver: AsyncPostgresSaver = request.app.state.checkpointer
+    return saver

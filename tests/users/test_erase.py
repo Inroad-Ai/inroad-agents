@@ -1,0 +1,103 @@
+"""DELETE /v1/users/{id}: every row of that user in every table, and the
+checkpoints of their Ask threads, are gone; nobody else's are touched."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncGenerator
+
+import pytest_asyncio
+from langgraph.checkpoint.base import empty_checkpoint
+from sqlalchemy import func, select
+
+from app.conversations.models import Conversation
+from app.core.checkpointer import delete_threads, get_checkpointer, open_checkpointer
+from app.core.security.service_auth import get_service_auth
+from app.events.models import GoalEvent
+from app.main import app
+from app.memory.models import Episode, MemoryFact
+from app.runs.models import Artifact, Mission, Plan
+from tests.support.service_tokens import Issuer, bearer
+
+TABLES = (Plan, Mission, Artifact, MemoryFact, Episode, GoalEvent, Conversation)
+STRANGER = Issuer("inroad-web", "k-web")
+
+
+def _config(thread_id: str) -> dict:
+    return {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+
+
+@pytest_asyncio.fixture
+async def saver(test_database_url) -> AsyncGenerator:
+    async with open_checkpointer(test_database_url) as opened:
+        app.dependency_overrides[get_checkpointer] = lambda: opened
+        yield opened
+
+
+async def _seed(db, user_id: uuid.UUID, thread_id: str) -> None:
+    plan = Plan(user_id=user_id, trigger="test")
+    db.add(plan)
+    await db.flush()
+    db.add_all(
+        [
+            Mission(user_id=user_id, plan_id=plan.id, agent="company_scout"),
+            Artifact(user_id=user_id, plan_id=plan.id, kind="company", produced_by="test"),
+            MemoryFact(
+                user_id=user_id, section="work", key="role", value="engineer", source_kind="chat"
+            ),
+            Episode(user_id=user_id, summary="tried"),
+            GoalEvent(user_id=user_id, goal_id=uuid.uuid4(), kind="created"),
+            Conversation(user_id=user_id, thread_id=thread_id),
+        ]
+    )
+    await db.flush()
+
+
+async def _counts(db, user_id: uuid.UUID) -> list[int]:
+    return [
+        await db.scalar(select(func.count()).select_from(t).where(t.user_id == user_id))
+        for t in TABLES
+    ]
+
+
+async def test_without_keys_is_503(api_client):
+    app.dependency_overrides[get_service_auth] = lambda: None
+    response = await api_client.delete(f"/v1/users/{uuid.uuid4()}")
+    assert (response.status_code, response.json()["error"]["code"]) == (
+        503,
+        "service_auth_unavailable",
+    )
+
+
+async def test_wrong_scope_is_insufficient_scope(api_client):
+    response = await api_client.delete(f"/v1/users/{uuid.uuid4()}", headers=bearer("plans:read"))
+    assert response.json()["error"]["code"] == "insufficient_scope"
+
+
+async def test_untrusted_issuer_is_401(api_client):
+    response = await api_client.delete(f"/v1/users/{uuid.uuid4()}", headers=bearer(issuer=STRANGER))
+    assert response.status_code == 401
+
+
+async def test_erases_only_that_user(api_client, db_session, saver):
+    gone, kept = uuid.uuid4(), uuid.uuid4()
+    gone_thread, kept_thread = f"t-{gone}", f"t-{kept}"
+    await _seed(db_session, gone, gone_thread)
+    await _seed(db_session, kept, kept_thread)
+    for thread in (gone_thread, kept_thread):
+        await saver.aput(_config(thread), empty_checkpoint(), {}, {})
+    try:
+        response = await api_client.delete(f"/v1/users/{gone}")
+
+        assert response.status_code == 204
+        assert await _counts(db_session, gone) == [0] * len(TABLES)
+        assert await _counts(db_session, kept) == [1] * len(TABLES)
+        assert await saver.aget_tuple(_config(gone_thread)) is None
+        assert await saver.aget_tuple(_config(kept_thread)) is not None
+    finally:
+        await delete_threads(saver, [gone_thread, kept_thread])
+
+
+async def test_erasing_unknown_user_is_204(api_client, saver):
+    response = await api_client.delete(f"/v1/users/{uuid.uuid4()}")
+    assert response.status_code == 204

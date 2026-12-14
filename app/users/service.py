@@ -1,0 +1,26 @@
+"""Erasing a user: every row in every agents table, then their chat checkpoints."""
+
+from __future__ import annotations
+
+import uuid
+
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.conversations import repository as conversations_repository
+from app.core.checkpointer import delete_threads
+from app.events import repository as events_repository
+from app.memory import repository as memory_repository
+from app.runs import repository as runs_repository
+
+
+async def erase(db: AsyncSession, saver: AsyncPostgresSaver, user_id: uuid.UUID) -> None:
+    thread_ids = await conversations_repository.thread_ids_for_user(db, user_id)
+    await runs_repository.delete_for_user(db, user_id)
+    await memory_repository.delete_for_user(db, user_id)
+    await events_repository.delete_for_user(db, user_id)
+    await conversations_repository.delete_for_user(db, user_id)
+    await db.commit()
+    # Checkpoint tables have no user_id: the thread ids are the only link, so
+    # they are read before the conversations go.
+    await delete_threads(saver, thread_ids)

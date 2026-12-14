@@ -18,6 +18,7 @@ from app.core.security.service_auth import install_service_auth
 from app.core.security.service_auth_keys import build_binding
 from app.core.settings import settings
 from app.health.router import router as health_router
+from app.users.router import router as users_router
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(RequestLoggingMiddleware)
     app.include_router(health_router)
+    app.include_router(users_router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
