@@ -78,6 +78,7 @@ async def execute(
     plan_id: uuid.UUID,
     user_id: uuid.UUID,
     capability: str | None = None,
+    request: str | None = None,
 ) -> str:
     """Runs one plan end to end and returns its final status."""
     row = await repository.get_plan(db, user_id=user_id, plan_id=plan_id)
@@ -94,7 +95,7 @@ async def execute(
         if goal is None:
             error_code = "goal_not_found"
             raise LookupError("goal not found")
-        plan, planner = await make_plan(user_id, goal, pack.profile, tools.keys)
+        plan, planner = await make_plan(user_id, goal, pack.profile, tools.keys, request=request)
         await repository.start_plan(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
         )

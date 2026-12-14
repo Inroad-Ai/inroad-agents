@@ -320,3 +320,30 @@ def test_judge_terms_must_overlap_what_the_scouts_searched():
             ),
         )
     )
+
+
+async def test_the_planner_reads_what_the_person_asked_for_this_time(monkeypatch):
+    from app.journeys.playbooks import default_plan
+    from app.planner import planner
+
+    seen: list[str] = []
+    goal = {"id": "g", "journey": "job_seeker", "title": "Backend job", "intent": {}}
+
+    class _Model:
+        async def ainvoke(self, text):
+            seen.append(text)
+            return default_plan(goal, {})
+
+    async def resolve(*args, **kwargs):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(provider="fake", model="m")
+
+    monkeypatch.setattr(planner, "resolve", resolve)
+    monkeypatch.setattr(planner, "structured", lambda choice, schema: _Model())
+
+    _, by = await make_plan(
+        uuid.uuid4(), goal, {}, NoUserKeys(), request="10 more companies like Ledgerline"
+    )
+
+    assert by == "fake:m" and "10 more companies like Ledgerline" in seen[0]

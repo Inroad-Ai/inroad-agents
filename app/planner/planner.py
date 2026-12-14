@@ -26,8 +26,10 @@ async def make_plan(
     goal: dict[str, Any],
     profile: dict[str, Any],
     resolver: KeyResolver,
+    request: str | None = None,
 ) -> tuple[PlanSpec, str]:
-    """(plan, planned_by): planned_by is the model id, or "playbook"."""
+    """(plan, planned_by): planned_by is the model id, or "playbook". `request`
+    is what the person asked for this time (a project's sentence), if anything."""
     fallback = default_plan(goal, profile)
     try:
         choice = await resolve(user_id, AgentRole.PLANNER, resolver)
@@ -37,6 +39,7 @@ async def make_plan(
             goal=json.dumps({k: goal.get(k) for k in ("journey", "title", "intent")})[:3000],
             profile=json.dumps(profile)[:2000],
             default_plan=fallback.model_dump_json(),
+            request=(request or "nothing beyond the goal")[:1000],
         )
         model = structured(choice, PlanSpec)
         planned = await model.ainvoke(prompt.text)
