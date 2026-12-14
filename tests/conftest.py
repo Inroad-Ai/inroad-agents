@@ -3,15 +3,23 @@ app.core.database builds a SQLAlchemy engine at import time."""
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import os
 import socket
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
+import asyncpg
 import pytest
 import pytest_asyncio
+from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from alembic import command
+from app.core.database import get_db
 from app.core.security.service_auth import get_service_auth
 from app.core.security.service_auth_keys import build_binding
 from app.core.settings import settings
@@ -19,6 +27,8 @@ from app.main import app
 from tests.support.service_tokens import API, bearer, trusted
 
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", None})
+TEST_DB_NAME = os.environ.get("AGENTS_TEST_DB_NAME", "inroad_agents_test")
+_ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 
 @pytest.fixture(autouse=True)
@@ -75,10 +85,68 @@ def _no_outbound_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
 
 
+def with_database(url: str, dbname: str) -> str:
+    base, _, _ = url.rpartition("/")
+    return f"{base}/{dbname}"
+
+
+def plain_dsn(url: str) -> str:
+    """asyncpg and psycopg want postgresql://, not SQLAlchemy's +asyncpg."""
+    return url.replace("postgresql+asyncpg://", "postgresql://")
+
+
+async def _ensure_test_database() -> None:
+    conn = await asyncpg.connect(plain_dsn(with_database(settings.database_url, "postgres")))
+    try:
+        exists = await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", TEST_DB_NAME)
+        if not exists:
+            await conn.execute(f'CREATE DATABASE "{TEST_DB_NAME}"')
+    finally:
+        await conn.close()
+
+
+def migrate(url: str, revision: str = "head") -> None:
+    config = Config(str(_ALEMBIC_INI))
+    config.attributes["configure_url"] = url
+    command.upgrade(config, revision)
+
+
+@pytest.fixture(scope="session")
+def test_database_url() -> str:
+    """Created and migrated once per session. Hands out only the URL: each
+    test builds its own engine on its own event loop."""
+    asyncio.run(_ensure_test_database())
+    url = with_database(settings.database_url, TEST_DB_NAME)
+    migrate(url)
+    return url
+
+
 @pytest_asyncio.fixture
-async def api_client(monkeypatch) -> AsyncGenerator[AsyncClient, None]:  # type: ignore[no-untyped-def]
+async def db_session(test_database_url: str) -> AsyncGenerator[AsyncSession, None]:
+    """One real transaction per test, rolled back after."""
+    engine = create_async_engine(test_database_url)
+    try:
+        async with engine.connect() as connection:
+            await connection.begin()
+            session = AsyncSession(
+                bind=connection,
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )
+            try:
+                yield session
+            finally:
+                await session.close()
+                await connection.rollback()
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def api_client(db_session, monkeypatch) -> AsyncGenerator[AsyncClient, None]:  # type: ignore[no-untyped-def]
     """The app over ASGI, trusting a test inroad-api key, with every scope's
     token by default."""
+    app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_service_auth] = lambda: build_binding(trusted(API.entry()))
     monkeypatch.setattr(settings, "agents_callers", ["inroad-api"])
     try:
