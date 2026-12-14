@@ -57,7 +57,12 @@ async def send_message(
     state = request.app.state
     _spawn(
         service.run_turn(
-            state, user_id=body.user_id, thread_id=thread_id, turn_id=turn_id, text=body.text
+            state,
+            user_id=body.user_id,
+            thread_id=thread_id,
+            turn_id=turn_id,
+            text=body.text,
+            capability=body.capability,
         )
     )
     return sse_response(sse_stream(state.event_log, service.stream_key(thread_id, turn_id), None))
