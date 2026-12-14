@@ -70,8 +70,9 @@ async def delete_thread(
             raise HTTPException(status_code=409, detail="A reply is still being written")
         if not await repository.delete_thread(db, user_id=user_id, thread_id=thread_id):
             raise HTTPException(status_code=404, detail="Thread not found")
-        await db.commit()
+        # History first: if that fails the row stays, so it can't outlive its owner.
         await delete_threads(request.app.state.checkpointer, [thread_id])
+        await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -86,10 +87,11 @@ async def send_message(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Thread not found")
-    await db.commit()
     if created:
-        # A new thread never inherits history left under a deleted thread's id.
+        # A new thread never inherits history left under a deleted thread's id;
+        # cleared before the row commits, so a failure leaves no thread at all.
         await delete_threads(request.app.state.checkpointer, [thread_id])
+    await db.commit()
     turn_id = uuid.uuid4().hex
     state = request.app.state
     _spawn(

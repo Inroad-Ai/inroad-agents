@@ -19,12 +19,12 @@ JOB_ID = "agents-delete-old-conversations"
 
 async def delete_old(db: AsyncSession) -> int:
     thread_ids = await repository.delete_idle(db, datetime.now(UTC) - KEEP_FOR)
+    if not thread_ids:
+        return 0
+    # History before the rows commit: if it fails, the rows stay and the next run retries.
+    async with open_checkpointer() as saver:
+        await delete_threads(saver, thread_ids)
     await db.commit()
-    if thread_ids:
-        # A history left behind by a failure here is never shown: a new thread
-        # under the same id starts by clearing it (conversations router).
-        async with open_checkpointer() as saver:
-            await delete_threads(saver, thread_ids)
     return len(thread_ids)
 
 
