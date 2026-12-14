@@ -1,0 +1,24 @@
+"""arq worker entrypoint: `arq app.jobs.worker.WorkerSettings`. Its own
+process, not started by the API, so it configures its own logging."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from arq.connections import RedisSettings
+
+from app.core.logging import configure_logging
+from app.core.settings import settings
+from app.jobs.recover_plans import cron_job, recover_plans
+
+
+async def _on_startup(ctx: dict[str, Any]) -> None:
+    configure_logging()
+
+
+class WorkerSettings:
+    functions = [recover_plans]
+    cron_jobs = [cron_job()]
+    on_startup = _on_startup
+    redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    queue_name = settings.arq_queue_name
