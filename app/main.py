@@ -26,6 +26,7 @@ from app.projects.router import router as projects_router
 from app.reviews.router import router as reviews_router
 from app.runs.router import router as runs_router
 from app.streaming.log import EventLog
+from app.tailor.router import router as tailor_router
 from app.users.router import router as users_router
 
 configure_logging()
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(reviews_router)
     app.include_router(projects_router)
     app.include_router(conversations_router)
+    app.include_router(tailor_router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

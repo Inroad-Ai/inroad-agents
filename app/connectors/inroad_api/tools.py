@@ -200,6 +200,18 @@ class InroadApi:
         )
         return list(body.get("items", []))
 
+    async def tailor_input(
+        self, user_id: uuid.UUID, goal_id: Any, company_id: Any, role: str | None
+    ) -> dict[str, Any]:
+        """One role, the company and the resume's own words, without contact details."""
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/{company_id}/tailor-input",
+            scope=READ,
+            params={"role": role} if role else None,
+        )
+        return result
+
     async def start_founder_stage(
         self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
     ) -> None:
