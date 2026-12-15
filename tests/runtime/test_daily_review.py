@@ -31,6 +31,10 @@ class _Api(FakeApi):
         self.goals = goals
         self.draft_calls: list[tuple[str, int]] = []
         self.quiet: list[dict[str, Any]] = []
+        self.fresh: list[dict[str, Any]] = []
+
+    async def fresh_contacts(self, user_id: uuid.UUID, goal_id: Any, limit: int) -> list[Any]:
+        return self.fresh[:limit]
 
     async def quiet_threads(self, user_id: uuid.UUID, goal_id: Any, days: int) -> list[Any]:
         return self.quiet
@@ -156,3 +160,42 @@ async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_th
     assert taken["payload"]["sequence_index"] == 1
     assert taken["payload"]["body"] == "Following up on my note"
     assert "follow-up" in " ".join(notes)
+
+
+async def test_a_founder_goal_gets_first_messages_to_approve_in_the_review_thread(
+    db_session, redis
+):
+    from app.agents.message_writer.agent import Message
+    from app.conversations import approvals
+    from app.conversations import repository as conversations_repository
+
+    user, person = uuid.uuid4(), str(uuid.uuid4())
+    goal = {**_goal("Customers for WAIVS", 1), "journey": "founder"}
+    api = _Api([goal])
+    api.fresh = [
+        {
+            "person_id": person,
+            "person_name": "Ana Buyer",
+            "person_title": "Head of Operations",
+            "domain": "clinic.example",
+            "company_name": "Clinic",
+        }
+    ]
+    asked: list[Any] = []
+
+    async def write(**kwargs: Any) -> Message:
+        asked.append(kwargs["earlier"])
+        return Message(subject="WAIVS for Clinic", body="Hi Ana, ...")
+
+    await service.review(
+        db_session, _Arq(), api, user_id=user, capability="cap", redis=redis, write=write
+    )
+
+    assert asked == [None]
+    thread = service.review_thread_id(user, datetime.now(UTC).date())
+    cards = await conversations_repository.cards_for(db_session, user_id=user, thread_id=thread)
+    approval = next(c for c in cards if c["event"]["type"] == "approval.required")
+    taken = await approvals.take(redis, user_id=user, approval_id=approval["event"]["approval_id"])
+    assert (
+        taken["payload"]["sequence_index"] == 0 and taken["payload"]["person_name"] == "Ana Buyer"
+    )

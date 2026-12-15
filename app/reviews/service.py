@@ -78,6 +78,23 @@ async def review(
             logger.warning("review.drafts_failed", extra={"extra_fields": exception_fields(exc)})
             drafts = []
         proposed = 0
+        if redis is not None and write is not None and goal.get("journey") == "founder":
+            # inroad-api's drafting is written for job hunting; founders get the agents writer.
+            firsts = await _first_messages(
+                redis,
+                api,
+                write,
+                user_id=user_id,
+                goal=goal,
+                profile=context.get("profile"),
+                limit=drafts_wanted,
+            )
+            cards += firsts
+            drafts = drafts + [
+                {"domain": c["event"]["block"]["company"], "kind": "reach_out"}
+                for c in firsts
+                if c["event"]["type"] == "block"
+            ]
         if redis is not None and write is not None:
             found = await _follow_ups(
                 redis,
@@ -148,49 +165,117 @@ async def _follow_ups(
         except Exception as exc:  # noqa: BLE001 - one failed follow-up must not stop the review
             logger.warning("review.follow_up_failed", extra={"extra_fields": exception_fields(exc)})
             continue
-        payload = {
-            "goal_id": str(goal["id"]),
-            "person_id": str(thread["person_id"]),
-            "person_name": thread["person_name"],
-            "sequence_index": thread["next_sequence"],
-            "subject": message.subject,
-            "body": message.body,
-        }
-        approval_id = await approvals.create(
-            redis, user_id=user_id, kind="send_message", payload=payload
+        cards += await _proposal(
+            redis,
+            user_id=user_id,
+            goal=goal,
+            person_id=str(thread["person_id"]),
+            person_name=thread["person_name"],
+            company=thread.get("company_name") or thread["domain"],
+            sequence=thread["next_sequence"],
+            message=message,
+            title=f"Send this follow-up to {thread['person_name']}?",
+            detail=f"No reply in {thread['days_quiet']} days. It goes from your Gmail exactly"
+            " as written. Not now skips it.",
         )
-        company = thread.get("company_name") or thread["domain"]
-        cards += [
-            {
-                "after": 0,
-                "event": {
-                    "type": "block",
-                    "block": {
-                        "kind": "draft",
-                        "subject": message.subject,
-                        "body": message.body,
-                        "personName": thread["person_name"],
-                        "company": company,
-                    },
-                },
-            },
-            {
-                "after": 0,
-                "event": {
-                    "type": "approval.required",
-                    "approval_id": approval_id,
-                    "block": {
-                        "kind": "confirm",
-                        "approvalId": approval_id,
-                        "title": f"Send this follow-up to {thread['person_name']}?",
-                        "detail": f"No reply in {thread['days_quiet']} days. It goes from your"
-                        " Gmail exactly as written. Not now skips it.",
-                        "action": "send_message",
-                    },
-                },
-            },
-        ]
     return cards
+
+
+async def _first_messages(
+    redis: Any,
+    api: Any,
+    write: Writer,
+    *,
+    user_id: uuid.UUID,
+    goal: dict[str, Any],
+    profile: Any,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """A first message to each saved customer whose buyer has an email and no
+    message yet, shown with a card that sends it only if the person approves."""
+    try:
+        fresh = await api.fresh_contacts(user_id, goal["id"], limit)
+    except ConnectorUnavailable as exc:
+        logger.warning("review.fresh_failed", extra={"extra_fields": exception_fields(exc)})
+        return []
+    cards: list[dict[str, Any]] = []
+    for contact in fresh:
+        try:
+            brief = await api.company_brief(user_id, goal["id"], contact["domain"])
+            message = await write(
+                sender={
+                    "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
+                    "profile": profile,
+                },
+                company={k: v for k, v in brief.items() if k != "people"},
+                person={"name": contact["person_name"], "title": contact.get("person_title")},
+                angle="",
+                earlier=None,
+            )
+        except Exception as exc:  # noqa: BLE001 - one failed message must not stop the review
+            logger.warning("review.first_failed", extra={"extra_fields": exception_fields(exc)})
+            continue
+        cards += await _proposal(
+            redis,
+            user_id=user_id,
+            goal=goal,
+            person_id=str(contact["person_id"]),
+            person_name=contact["person_name"],
+            company=contact.get("company_name") or contact["domain"],
+            sequence=0,
+            message=message,
+            title=f"Send this first message to {contact['person_name']}?",
+            detail="It goes from your Gmail exactly as written. Not now keeps it in Review.",
+        )
+    return cards
+
+
+async def _proposal(
+    redis: Any,
+    *,
+    user_id: uuid.UUID,
+    goal: dict[str, Any],
+    person_id: str,
+    person_name: str,
+    company: str,
+    sequence: int,
+    message: Any,
+    title: str,
+    detail: str,
+) -> list[dict[str, Any]]:
+    """A written message and the card whose approval sends exactly that text."""
+    payload = {
+        "goal_id": str(goal["id"]),
+        "person_id": person_id,
+        "person_name": person_name,
+        "sequence_index": sequence,
+        "subject": message.subject,
+        "body": message.body,
+    }
+    approval_id = await approvals.create(
+        redis, user_id=user_id, kind="send_message", payload=payload
+    )
+    draft = {
+        "kind": "draft",
+        "subject": message.subject,
+        "body": message.body,
+        "personName": person_name,
+        "company": company,
+    }
+    confirm = {
+        "kind": "confirm",
+        "approvalId": approval_id,
+        "title": title,
+        "detail": detail,
+        "action": "send_message",
+    }
+    return [
+        {"after": 0, "event": {"type": "block", "block": draft}},
+        {
+            "after": 0,
+            "event": {"type": "approval.required", "approval_id": approval_id, "block": confirm},
+        },
+    ]
 
 
 async def _post_review(
@@ -210,8 +295,9 @@ async def _post_review(
             "type": "block",
             "block": {
                 "kind": "text",
-                "text": f"{asks} sent message{'s' if asks != 1 else ''} got no reply in"
-                f" {QUIET_DAYS} days. I wrote a follow-up for each; approve the ones to send.",
+                "text": f"I wrote {asks} message{'s' if asks != 1 else ''} for you today: first"
+                f" messages to new contacts, and follow-ups where {QUIET_DAYS} days passed with"
+                " no reply. Each goes out only if you press Send it.",
             },
         },
     }

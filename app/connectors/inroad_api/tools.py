@@ -188,6 +188,18 @@ class InroadApi:
         )
         return list(body.get("items", []))
 
+    async def fresh_contacts(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Chosen contacts with an email and no message yet, best fit first."""
+        body = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/fresh-contacts",
+            scope=READ,
+            params={"limit": limit},
+        )
+        return list(body.get("items", []))
+
     async def start_founder_stage(
         self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
     ) -> None:
