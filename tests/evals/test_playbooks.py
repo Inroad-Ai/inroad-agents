@@ -56,3 +56,15 @@ def test_roles_are_searched_where_the_person_can_work(prefs, country):
     }
     plan = default_plan(goal, {"location": "Berlin, DE"})
     assert plan.missions[0].brief.get("country") == country
+
+
+def test_companies_are_searched_where_an_onsite_person_lives():
+    goal = {
+        "id": "g",
+        "journey": "job_seeker",
+        "title": "Data job",
+        "intent": {"target_roles": ["Data Scientist"], "work_preference": ["onsite"]},
+    }
+    plan = default_plan(goal, {"location": "Berlin, DE"})
+    assert plan.missions[1].agent == "company_scout"
+    assert plan.missions[1].brief.get("country") == "DE"

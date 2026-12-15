@@ -39,8 +39,19 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     found = await ctx.sourcing.search_companies(
         q=brief.query, country=brief.country, hiring=brief.hiring, limit=brief.limit
     )
+    widened = False
+    if not found and brief.hiring:
+        # "Hiring" comes from our job index, which covers few companies; their own
+        # careers pages are read when they are researched, so keep the field and place.
+        found = await ctx.sourcing.search_companies(
+            q=brief.query, country=brief.country, hiring=False, limit=brief.limit
+        )
+        widened = True
     items = [company_item(c) for c in found]
-    return MissionResult(items=items, summary=f"{len(items)} companies found", sources=len(items))
+    summary = f"{len(items)} companies found"
+    if widened and items:
+        summary += " (not shown as hiring in our job index; their careers pages are checked next)"
+    return MissionResult(items=items, summary=summary, sources=len(items))
 
 
 AGENT = SubAgent(

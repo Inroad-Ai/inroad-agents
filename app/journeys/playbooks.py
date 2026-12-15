@@ -47,7 +47,11 @@ def job_seeker(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
         MissionSpec(
             id="m2",
             agent="company_scout",
-            brief={"query": skills[0] if skills else roles[0], "hiring": True},
+            brief={
+                "query": skills[0] if skills else roles[0],
+                "hiring": True,
+                **({"country": role_brief["country"]} if "country" in role_brief else {}),
+            },
         ),
         MissionSpec(
             id="m3",
