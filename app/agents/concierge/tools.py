@@ -376,7 +376,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 "It waits in Review for you to read and send. Nothing is sent from here.",
             )
             + " It is shown in the chat but NOT kept yet: say it goes to Review"
-            " once they approve the card."
+            ' once they approve the card, which appears below the message (never say "above").'
         )
 
     return [
