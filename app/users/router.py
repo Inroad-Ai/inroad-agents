@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,8 +22,9 @@ router = APIRouter(prefix="/v1/users", tags=["users"])
 )
 async def erase_user(
     user_id: uuid.UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     saver: AsyncPostgresSaver = Depends(get_checkpointer),
 ) -> Response:
-    await service.erase(db, saver, user_id)
+    await service.erase(db, saver, user_id, getattr(request.app.state, "redis", None))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

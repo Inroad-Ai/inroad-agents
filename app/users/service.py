@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,15 +13,23 @@ from app.core.checkpointer import delete_threads
 from app.events import repository as events_repository
 from app.memory import repository as memory_repository
 from app.projects import repository as projects_repository
+from app.projects import service as projects_service
 from app.runs import repository as runs_repository
 
 
-async def erase(db: AsyncSession, saver: AsyncPostgresSaver, user_id: uuid.UUID) -> None:
+async def erase(
+    db: AsyncSession, saver: AsyncPostgresSaver, user_id: uuid.UUID, redis: Any = None
+) -> None:
     # Checkpoint tables have no user_id; the conversation rows are the only
     # link to them. Checkpoints go first, so a failure leaves the rows for a
     # retry instead of orphaning chat history. Deleting a missing thread is a no-op.
     thread_ids = await conversations_repository.thread_ids_for_user(db, user_id)
     await delete_threads(saver, thread_ids)
+    if redis is not None:
+        # Their projects' stored capabilities go too; a job still running finds no project.
+        await projects_service.forget_capabilities(
+            redis, await projects_repository.ids_for_user(db, user_id)
+        )
     await runs_repository.delete_for_user(db, user_id)
     await projects_repository.delete_for_user(db, user_id)
     await memory_repository.delete_for_user(db, user_id)

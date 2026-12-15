@@ -91,8 +91,7 @@ async def advance(
     db: AsyncSession, log: EventLog, redis: Any, api: Any, sourcing: Any, project: Project
 ) -> Outcome:
     """Runs the project's current step once."""
-    await db.refresh(project)
-    if project.status != "running":
+    if await repository.reload(db, project) is None or project.status != "running":
         return "stop"
     raw = await redis.get(_cap_key(project.id))
     if raw is None:
@@ -297,3 +296,8 @@ async def approve(db: AsyncSession, *, user_id: uuid.UUID, project_id: uuid.UUID
     project.status, project.approved_at = "done", datetime.now(UTC)
     await db.commit()
     return project
+
+
+async def forget_capabilities(redis: Any, project_ids: list[uuid.UUID]) -> None:
+    if project_ids:
+        await redis.delete(*(_cap_key(p) for p in project_ids))

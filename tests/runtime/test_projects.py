@@ -164,3 +164,23 @@ async def test_a_running_project_is_picked_up_again_after_a_restart(db_session, 
 
     assert await run_project.requeue_running(db_session, again) == 1
     assert again.jobs[0][0] == "run_project_job"
+
+
+async def test_erasing_the_user_drops_the_capability_and_stops_their_project(
+    db_session, log, redis, found
+):
+    from app.users import service as users_service
+
+    class _Saver:
+        async def adelete_thread(self, thread_id: str) -> None:
+            return None
+
+    user = uuid.uuid4()
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+
+    await users_service.erase(db_session, _Saver(), user, redis)  # type: ignore[arg-type]
+
+    assert await redis.get(f"agents:project-capability:{project.id}") is None
+    assert await service.advance(db_session, log, redis, _Api(), FakeSourcing(), project) == "stop"

@@ -47,3 +47,16 @@ async def running(db: AsyncSession, limit: int = 200) -> list[tuple[uuid.UUID, u
 async def delete_for_user(db: AsyncSession, user_id: uuid.UUID) -> int:
     result = await db.execute(delete(Project).where(Project.user_id == user_id))
     return result.rowcount or 0  # type: ignore[attr-defined]
+
+
+async def reload(db: AsyncSession, project: Project) -> Project | None:
+    """The project as stored now, or None once deleted (the user was erased)."""
+    return await db.scalar(
+        select(Project)
+        .where(Project.user_id == project.user_id, Project.id == project.id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def ids_for_user(db: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(await db.scalars(select(Project.id).where(Project.user_id == user_id)))
