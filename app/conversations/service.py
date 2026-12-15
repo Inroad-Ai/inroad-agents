@@ -302,6 +302,15 @@ async def _carry_out(
             )
         )
         return "Started. Each step shows below as it runs, and the result at the end."
+    if kind == "save_draft":
+        await connectors.api.save_person_draft(
+            user_id,
+            payload["goal_id"],
+            payload["person_id"],
+            payload["subject"],
+            payload["body"],
+        )
+        return "Kept in Review. Open Messages, then Review, to read and send it. Nothing was sent."
     if kind == "start_project":
         goal = next(
             (

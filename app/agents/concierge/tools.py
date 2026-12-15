@@ -4,6 +4,7 @@ person approves through the approval card."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import Awaitable, Callable
@@ -14,9 +15,12 @@ from langchain_core.tools import BaseTool, StructuredTool
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.message_writer import agent as message_writer
 from app.context.builder import ContextPack
 from app.conversations import approvals
 from app.core.deps import Tools
+from app.llm.registry import resolve
+from app.llm.roles import AgentRole
 from app.memory import repository as memory_repository
 from app.streaming.emitter import Emitter
 from app.streaming.events import ApprovalRequired, BlockEvent, MemoryProposed
@@ -76,8 +80,33 @@ async def _widening(
     return found, widened
 
 
-def _clip(result: dict[str, Any]) -> str:
-    return json.dumps(result, default=str)[:6000]
+def _clip(result: dict[str, Any], limit: int = 6000) -> str:
+    return json.dumps(result, default=str)[:limit]
+
+
+RESEARCH_WAIT_SECONDS = 180
+RESEARCH_POLL_SECONDS = 3.0
+_STEP_NAMES = {"news": "News", "people": "People", "homepage": "Website", "hiring": "Open roles"}
+
+
+def _research_line(event: dict[str, Any]) -> str | None:
+    """One research event as a line the person reads while it works."""
+    kind = event.get("type")
+    if kind == "phase":
+        return {
+            "gathering": "Reading their website",
+            "creating_brief": "Writing up what we found",
+            "saving": "Saving it to your goal",
+        }.get(str(event.get("phase")))
+    if kind == "step":
+        name = _STEP_NAMES.get(str(event.get("step")), str(event.get("step")).replace("_", " "))
+        if event.get("status") == "running":
+            return f"Looking for {name.lower()}"
+        if event.get("status") == "done" and "count" in event:
+            return f"{name}: {event['count']} found"
+    if kind == "error":
+        return "Research hit a problem"
+    return None
 
 
 def build_tools(d: TurnDeps) -> list[BaseTool]:
@@ -216,6 +245,126 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             "message to each. Drafts wait in Review; nothing is sent.",
         )
 
+    def goal_for(goal_id: str | None) -> str | None:
+        """The goal named, else the person's most important active goal."""
+        if goal_id and d.pack.goal(goal_id):
+            return goal_id
+        active = d.pack.active_goals()
+        return str(active[0]["id"]) if active else None
+
+    async def research_company(domain: str, goal_id: str | None = None) -> str:
+        """Research one company in depth: what it does, recent news, its people
+        and who to contact, with sources. Takes up to 3 minutes; each step shows
+        live. Use it when the person asks who to reach out to at a company, how
+        to approach it, or about a company we hold no research on. goal_id: the
+        goal this is for (defaults to their most important goal)."""
+        gid = goal_for(goal_id)
+        if gid is None:
+            return "The person has no active goal to research this for."
+        async with d.emitter.tool("research_company", "Researching the company", domain) as tool:
+            brief = await d.tools.api.company_brief(d.user_id, gid, domain)
+            if not brief.get("researched"):
+                await d.tools.api.start_company_research(d.user_id, gid, domain)
+                await tool.update("Starting research")
+                seen = 0
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + RESEARCH_WAIT_SECONDS
+                while loop.time() < deadline:
+                    progress = await d.tools.api.company_research_progress(d.user_id, gid, domain)
+                    events = progress.get("events", [])
+                    for event in events[seen:]:
+                        line = _research_line(event)
+                        if line:
+                            await tool.update(line)
+                    seen = len(events)
+                    if progress.get("status") in ("complete", "failed"):
+                        break
+                    await asyncio.sleep(RESEARCH_POLL_SECONDS)
+                brief = await d.tools.api.company_brief(d.user_id, gid, domain)
+            people = brief.get("people", [])
+            tool.done(
+                f"Research ready: {len(brief.get('facts', []))} facts, {len(people)} people"
+                if brief.get("researched")
+                else "Research did not finish yet",
+                sources=len(brief.get("facts", [])),
+            )
+        # A brief carries facts, news and people; it needs more room than a search.
+        return _clip({**brief, "goal_id": gid}, limit=12000)
+
+    async def look_up_people(domain: str, goal_id: str | None = None) -> str:
+        """Look up people at a researched company with the person's own Hunter
+        key, when its site names no one to write to. Spends one of their monthly
+        lookups."""
+        gid = goal_for(goal_id)
+        if gid is None:
+            return "The person has no active goal."
+        async with d.emitter.tool(
+            "look_up_people", "Looking up people with Hunter", domain
+        ) as tool:
+            rows = await d.tools.api.find_people(d.user_id, gid, [domain])
+            outcome = rows[0]["outcome"] if rows else "not_researched"
+            brief = await d.tools.api.company_brief(d.user_id, gid, domain)
+            tool.done(
+                {
+                    "found": "Found someone to write to",
+                    "had_contact": "Already had someone to write to",
+                    "no_one": "Hunter found no one",
+                    "no_key": "Hunter is not connected",
+                    "cap_reached": "Monthly lookups used up",
+                }.get(outcome, "Could not look people up")
+            )
+        return _clip({"outcome": outcome, "people": brief.get("people", [])})
+
+    async def write_message(
+        domain: str, person_id: str, angle: str = "", goal_id: str | None = None
+    ) -> str:
+        """Write a first message to one person at a researched company, from the
+        person's point of view and grounded in the research. It is shown in the
+        chat; the person approves before it is kept in Review. Nothing is sent.
+        angle: what the person wants from them (e.g. "raising a seed round")."""
+        gid = goal_for(goal_id)
+        if gid is None:
+            return "The person has no active goal."
+        brief = await d.tools.api.company_brief(d.user_id, gid, domain)
+        person = next((p for p in brief.get("people", []) if str(p["id"]) == person_id), None)
+        if person is None:
+            return "No such person at that company; research it or look people up first."
+        async with d.emitter.tool("write_message", "Writing the message", person["name"]) as tool:
+            choice = await resolve(d.user_id, AgentRole.WRITER, d.tools.keys)
+            goal = d.pack.goal(gid) or {}
+            sender = {
+                "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
+                "profile": d.pack.profile,
+                "facts": [{k: f[k] for k in ("key", "value")} for f in d.pack.facts],
+            }
+            company = {k: v for k, v in brief.items() if k != "people"}
+            message = await message_writer.write(
+                choice, sender=sender, company=company, person=person, angle=angle
+            )
+            tool.done("Draft ready")
+        await d.emitter.emit(
+            BlockEvent(
+                block={
+                    "kind": "draft",
+                    "subject": message.subject,
+                    "body": message.body,
+                    "personName": person["name"],
+                    "company": brief.get("name") or domain,
+                }
+            )
+        )
+        return await ask_approval(
+            "save_draft",
+            {
+                "goal_id": gid,
+                "person_id": person_id,
+                "subject": message.subject,
+                "body": message.body,
+            },
+            f"Keep this message to {person['name']} in Review",
+            "It waits in Review for you to read and send. Nothing is sent from here.",
+        )
+
     return [
         StructuredTool.from_function(coroutine=fn)
         for fn in (
@@ -227,5 +376,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             propose_memory,
             propose_start_work,
             propose_project,
+            research_company,
+            look_up_people,
+            write_message,
         )
     ]

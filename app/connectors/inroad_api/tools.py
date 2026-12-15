@@ -86,6 +86,57 @@ class InroadApi:
         )
         return list(body["started"])
 
+    async def start_company_research(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domain: str
+    ) -> dict[str, Any]:
+        """Starts research on one company for the person's goal (any journey)."""
+        result: dict[str, Any] = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/research",
+            scope=WRITE,
+            json={"domain": domain},
+        )
+        return result
+
+    async def company_research_progress(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domain: str
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/research",
+            scope=READ,
+            params={"domain": domain},
+        )
+        return result
+
+    async def company_brief(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domain: str
+    ) -> dict[str, Any]:
+        """What research found, with sources, and who to contact."""
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/brief",
+            scope=READ,
+            params={"domain": domain},
+        )
+        return result
+
+    async def save_person_draft(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        person_id: str,
+        subject: str,
+        body: str,
+    ) -> None:
+        """Keeps a message the person approved as a draft in Review; never sends."""
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/drafts",
+            scope=WRITE,
+            json={"subject": subject, "body": body},
+        )
+
     async def request_research(
         self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
     ) -> list[str]:

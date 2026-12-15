@@ -1,0 +1,160 @@
+"""Ask Inroad's reach-out flow, Boardy-style: research one company with its
+steps streamed live, say who to contact and why from what was found, write the
+message, and keep it in Review only once the person approves. Never sends."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from app.agents.concierge import tools as concierge_tools
+from app.agents.concierge.tools import TurnDeps, build_tools
+from app.agents.message_writer.agent import Message
+from app.context.builder import ContextPack
+from app.conversations import approvals
+from app.streaming.emitter import Emitter
+from tests.runtime.fakes import FakeApi, FakeSourcing
+
+PERSON = str(uuid.uuid4())
+
+
+class _Api(FakeApi):
+    def __init__(self) -> None:
+        super().__init__(uuid.uuid4())
+        self.research_reads = 0
+        self.saved_drafts: list[dict[str, Any]] = []
+
+    async def company_brief(self, user_id, goal_id, domain):
+        done = self.research_reads >= 2
+        return {
+            "domain": domain,
+            "researched": done,
+            "name": "4impact capital",
+            "profile": {"what_it_does": "Impact venture capital"} if done else {},
+            "facts": [
+                {"kind": "focus", "text": "Invests in impact tech", "source": "https://4impact.vc"}
+            ]
+            if done
+            else [],
+            "news": [],
+            "people": [
+                {
+                    "id": PERSON,
+                    "name": "Eva Example",
+                    "title": "Partner",
+                    "role": "executive",
+                    "pick_rank": 1,
+                    "why": "Leads early-stage deals",
+                    "has_email": True,
+                }
+            ]
+            if done
+            else [],
+        }
+
+    async def start_company_research(self, user_id, goal_id, domain):
+        return {"domain": domain, "created": True}
+
+    async def company_research_progress(self, user_id, goal_id, domain):
+        self.research_reads += 1
+        events = [{"type": "phase", "phase": "gathering"}]
+        if self.research_reads >= 2:
+            events.append({"type": "step", "step": "people", "status": "done", "count": 3})
+        return {
+            "domain": domain,
+            "status": "complete" if self.research_reads >= 2 else "running",
+            "events": events,
+        }
+
+    async def save_person_draft(self, user_id, goal_id, person_id, subject, body):
+        self.saved_drafts.append({"person": person_id, "subject": subject})
+
+
+class _Tools:
+    def __init__(self) -> None:
+        self.sourcing = FakeSourcing()
+        self.api = _Api()
+        self.keys = None
+
+
+def _deps(db, redis, log, key: str, tools: _Tools) -> TurnDeps:
+    user = uuid.uuid4()
+    goal = {
+        "id": str(tools.api.goal_id),
+        "journey": "founder",
+        "title": "Investors for WAIVS",
+        "status": "active",
+    }
+    pack = ContextPack(user_id=user, profile={}, goals=[goal], saved_domains=frozenset())
+    return TurnDeps(
+        user_id=user,
+        db=db,
+        redis=redis,
+        tools=tools,  # type: ignore[arg-type]
+        pack=pack,
+        emitter=Emitter(log, key),
+    )
+
+
+async def test_researching_a_company_streams_its_steps_and_returns_what_was_found(
+    db_session, redis, log, monkeypatch
+):
+    monkeypatch.setattr(concierge_tools, "RESEARCH_POLL_SECONDS", 0)
+    tools = _Tools()
+    research = next(
+        t
+        for t in build_tools(_deps(db_session, redis, log, "turn:r1", tools))
+        if t.name == "research_company"
+    )
+
+    out = await research.ainvoke({"domain": "4impact.vc"})
+
+    events = await log.read_after("turn:r1", 0)
+    progress = [e.detail for e in events if e.type == "tool.progress"]
+    assert "Reading their website" in progress and "People: 3 found" in progress
+    assert events[-1].type == "tool.completed"
+    assert "Eva Example" in out and "Leads early-stage deals" in out
+
+
+async def test_a_written_message_is_shown_and_kept_only_after_approval(
+    db_session, redis, log, monkeypatch
+):
+    from app.conversations.service import _carry_out
+
+    async def write(choice, **kwargs):
+        assert kwargs["person"]["name"] == "Eva Example"
+        return Message(subject="WAIVS and impact tech", body="Hi Eva, ...")
+
+    async def resolve(*args, **kwargs):
+        return object()
+
+    monkeypatch.setattr(concierge_tools.message_writer, "write", write)
+    monkeypatch.setattr(concierge_tools, "resolve", resolve)
+    tools = _Tools()
+    tools.api.research_reads = 2
+    deps = _deps(db_session, redis, log, "turn:w1", tools)
+    writer = next(t for t in build_tools(deps) if t.name == "write_message")
+
+    await writer.ainvoke(
+        {"domain": "4impact.vc", "person_id": PERSON, "angle": "raising a seed round"}
+    )
+
+    events = await log.read_after("turn:w1", 0)
+    (draft,) = [e.block for e in events if e.type == "block" and e.block["kind"] == "draft"]
+    assert draft["subject"] == "WAIVS and impact tech" and draft["personName"] == "Eva Example"
+    (card,) = [e for e in events if e.type == "approval.required"]
+    assert tools.api.saved_drafts == []  # nothing kept before approval
+    taken = await approvals.take(redis, user_id=deps.user_id, approval_id=card.approval_id)
+
+    note = await _carry_out(
+        db_session,
+        None,
+        Emitter(log, "turn:w2"),
+        tools,
+        deps.user_id,
+        taken["kind"],
+        taken["payload"],
+        True,
+    )
+    assert tools.api.saved_drafts == [{"person": PERSON, "subject": "WAIVS and impact tech"}]
+    assert "Review" in note and "sent" in note
