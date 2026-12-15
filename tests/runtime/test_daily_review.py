@@ -116,8 +116,6 @@ async def test_the_route_queues_one_review_per_person_per_day(api_client):
 async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_thread(
     db_session, redis
 ):
-    from datetime import date
-
     from app.agents.message_writer.agent import Message
     from app.conversations import approvals
     from app.conversations import repository as conversations_repository
@@ -149,7 +147,7 @@ async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_th
     )
 
     assert earlier == [{"subject": "Hello", "body": "Hi Eva, first note", "days_ago": 8}]
-    thread = service.review_thread_id(user, date.today())
+    thread = service.review_thread_id(user, datetime.now(UTC).date())
     cards = await conversations_repository.cards_for(db_session, user_id=user, thread_id=thread)
     assert [c["event"]["type"] for c in cards] == ["block", "block", "approval.required"]
     assert cards[1]["event"]["block"]["kind"] == "draft"
