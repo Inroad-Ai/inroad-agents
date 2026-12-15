@@ -59,7 +59,7 @@ async def test_the_route_recommends_for_a_person_and_a_failing_model_says_so(
     async def resolve(*args: Any, **kwargs: Any) -> object:
         return object()
 
-    async def fake(choice: object, goal: str) -> dict[str, Any]:
+    async def fake(choice: object, goal: str, **kwargs: Any) -> dict[str, Any]:
         return {"journey": "job_seeker", "clear": True, "reason": "You want a role."}
 
     class _Tools:
@@ -76,9 +76,29 @@ async def test_the_route_recommends_for_a_person_and_a_failing_model_says_so(
     ok = await api_client.post("/v1/journey-recommendation", json=body)
     assert ok.status_code == 200 and ok.json()["journey"] == "job_seeker"
 
-    async def broken(choice: object, goal: str) -> dict[str, Any]:
+    async def broken(choice: object, goal: str, **kwargs: Any) -> dict[str, Any]:
         raise RuntimeError("model down")
 
     monkeypatch.setattr(route.recommender, "recommend", broken)
     down = await api_client.post("/v1/journey-recommendation", json=body)
     assert down.status_code == 503
+    empty = {"user_id": body["user_id"], "goal": " ", "capability": "c"}
+    assert (await api_client.post("/v1/journey-recommendation", json=empty)).status_code == 422
+
+
+async def test_what_onboarding_collected_goes_to_the_model_with_both_answers(monkeypatch):
+    asked = _model(
+        monkeypatch,
+        Recommendation(journey="founder", clear=True, reason="You run a clinic booking app."),
+    )
+
+    found = await recommender.recommend(
+        object(),
+        "",
+        about="I run a booking app for clinics",
+        facts={"Role": "Founder", "Company": "Bookly"},
+    )
+
+    assert found["journey"] == "founder"
+    prompt = asked[0]
+    assert "I run a booking app for clinics" in prompt and "Bookly" in prompt
