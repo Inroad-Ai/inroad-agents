@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from app.catalog.registry import CATALOG
+from app.catalog.registry import CATALOG, HANDOFF_ONLY
 
 MAX_MISSIONS = 8
 SCOUTS = frozenset({"role_scout", "company_scout", "customer_scout"})
@@ -51,9 +51,10 @@ def _words(brief: dict[str, Any]) -> set[str]:
     return {w for t in texts for w in t.lower().split() if len(w) > 2}
 
 
-def validate_plan(plan: PlanSpec) -> PlanSpec:
+def validate_plan(plan: PlanSpec, *, allow_handoff_only: bool = False) -> PlanSpec:
     """Unknown agents, bad briefs (limits above the agent's cap included),
-    unknown or forward dependencies and cycles are all refused."""
+    unknown or forward dependencies and cycles are all refused, and so are
+    the founder pipeline stages unless this is a handed-off founder run."""
     seen: set[str] = set()
     agents: dict[str, str] = {}
     briefs: dict[str, dict[str, Any]] = {}
@@ -61,6 +62,8 @@ def validate_plan(plan: PlanSpec) -> PlanSpec:
         agent = CATALOG.get(mission.agent)
         if agent is None:
             raise InvalidPlan(f"unknown agent {mission.agent!r}")
+        if agent in HANDOFF_ONLY and not allow_handoff_only:
+            raise InvalidPlan(f"{mission.agent!r} runs only in a handed-off founder run")
         if mission.id in seen:
             raise InvalidPlan(f"duplicate mission id {mission.id!r}")
         missing = [dep for dep in mission.after if dep not in seen]

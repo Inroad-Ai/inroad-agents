@@ -90,3 +90,14 @@ def test_a_handed_off_founder_run_plans_the_pipeline_stages():
     ]
     assert plan.missions[3].after == ["m3"]
     assert [m.agent for m in default_plan(goal, {}).missions][0] == "customer_scout"
+
+
+def test_only_the_handed_off_founder_plan_may_use_the_founder_stages():
+    import pytest
+
+    from app.catalog.plan import InvalidPlan, MissionSpec, PlanSpec, validate_plan
+
+    planned = PlanSpec(missions=[MissionSpec(id="m1", agent="customer_search", brief={})])
+    with pytest.raises(InvalidPlan):
+        validate_plan(planned)
+    assert validate_plan(planned, allow_handoff_only=True) is planned

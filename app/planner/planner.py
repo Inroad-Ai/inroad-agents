@@ -34,7 +34,7 @@ async def make_plan(
     fallback = default_plan(goal, profile, handed_off=handed_off)
     if handed_off and goal.get("journey") == "founder":
         # The founder pipeline's stages run in their fixed order; there is nothing to plan.
-        return validate_plan(fallback), "playbook"
+        return validate_plan(fallback, allow_handoff_only=True), "playbook"
     try:
         choice = await resolve(user_id, AgentRole.PLANNER, resolver)
         prompt = load_prompt(
