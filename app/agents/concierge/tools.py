@@ -199,6 +199,23 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             "Search, check fit and save the best companies to this goal.",
         )
 
+    async def propose_project(goal_id: str, request: str) -> str:
+        """Propose a project for one of the person's goals: Inroad's agents find
+        companies, research each, find the right person there and draft a first
+        message to each. Drafts wait in Review; nothing is sent. Use it when they
+        ask for outreach, messages or drafts, or for a batch of companies worked
+        end to end. `request` is what they asked for, in their words."""
+        goal = d.pack.goal(goal_id)
+        if goal is None:
+            return "No goal with that id."
+        return await ask_approval(
+            "start_project",
+            {"goal_id": goal_id, "request": request[:500]},
+            f"Start a project: {request[:80]}",
+            "Find companies, research each one, find the right person and draft a first "
+            "message to each. Drafts wait in Review; nothing is sent.",
+        )
+
     return [
         StructuredTool.from_function(coroutine=fn)
         for fn in (
@@ -209,5 +226,6 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             propose_goal_order,
             propose_memory,
             propose_start_work,
+            propose_project,
         )
     ]

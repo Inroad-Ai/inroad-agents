@@ -29,6 +29,7 @@ from app.llm.output import text_of
 from app.llm.registry import LLMNotConfigured, resolve
 from app.llm.roles import AgentRole
 from app.memory import repository as memory_repository
+from app.projects import service as projects_service
 from app.prompts.loader import load_prompt
 from app.runs import service as runs_service
 from app.streaming.emitter import Emitter
@@ -300,7 +301,36 @@ async def _carry_out(
                 summary="Searching, checking fit and saving matches",
             )
         )
-        return "Started. Results will appear in your companies and in Today."
+        return "Started. Each step shows below as it runs, and the result at the end."
+    if kind == "start_project":
+        goal = next(
+            (
+                g
+                for g in (await connectors.api.context(user_id)).get("goals", [])
+                if str(g["id"]) == payload["goal_id"]
+            ),
+            None,
+        )
+        if goal is None:
+            return "That goal is gone, so I didn't start the project."
+        project = await projects_service.create(
+            db,
+            state.arq,
+            state.redis,
+            user_id=user_id,
+            goal=goal,
+            request=payload["request"],
+            capability=capability,
+        )
+        await emitter.emit(
+            BlockEvent(
+                block={"kind": "project", "projectId": str(project.id), "name": project.name}
+            )
+        )
+        return (
+            "Project started. It finds companies, researches them, finds the right person "
+            "and drafts a message to each; the drafts wait in Review. Nothing is sent."
+        )
     return "Nothing to do."
 
 

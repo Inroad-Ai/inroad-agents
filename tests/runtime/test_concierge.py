@@ -183,3 +183,60 @@ async def test_an_approved_founder_goal_is_created_without_a_made_up_intent():
         {"journey": "founder", "title": "Find clinics", "intent": {}}
     ]
     assert "product" in note.lower()
+
+
+async def test_outreach_requests_become_a_project_the_person_approves(db_session, redis, log):
+    from app.conversations.service import _carry_out
+    from app.streaming.emitter import Emitter as _Emitter
+
+    user = uuid.uuid4()
+    tools = _Tools()
+    goal_id = str(tools.api.goal_id)
+    pack = ContextPack(
+        user_id=user,
+        profile={},
+        goals=[
+            {"id": goal_id, "journey": "job_seeker", "title": "Backend job", "status": "active"}
+        ],
+        saved_domains=frozenset(),
+    )
+    emitter = Emitter(log, "turn:p1")
+    deps = TurnDeps(
+        user_id=user,
+        db=db_session,
+        redis=redis,
+        tools=tools,
+        pack=pack,
+        emitter=emitter,  # type: ignore[arg-type]
+    )
+    propose = next(t for t in build_tools(deps) if t.name == "propose_project")
+    await propose.ainvoke(
+        {"goal_id": goal_id, "request": "Find 5 fintech companies and draft outreach"}
+    )
+
+    (card,) = [e for e in await log.read_after("turn:p1", 0) if e.type == "approval.required"]
+    taken = await approvals.take(redis, user_id=user, approval_id=card.approval_id)
+    assert taken is not None and taken["kind"] == "start_project"
+
+    class _Arq:
+        jobs: list[str] = []
+
+        async def enqueue_job(self, name: str, *args: Any, **kwargs: Any) -> None:
+            self.jobs.append(name)
+
+    state = type("S", (), {"arq": _Arq(), "redis": redis})()
+    note = await _carry_out(
+        db_session,
+        state,
+        _Emitter(log, "turn:p2"),
+        tools,
+        user,
+        "start_project",
+        taken["payload"],
+        True,
+        "cap",
+    )
+
+    blocks = [e.block for e in await log.read_after("turn:p2", 0) if e.type == "block"]
+    assert blocks[0]["kind"] == "project" and blocks[0]["name"].startswith("Find 5 fintech")
+    assert state.arq.jobs == ["run_project_job"] and "Review" in note
