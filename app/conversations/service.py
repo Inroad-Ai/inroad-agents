@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.agents.concierge.graph import MAX_STEPS, build_graph
 from app.agents.concierge.tools import TurnDeps, build_tools
 from app.connectors.base import ConnectorUnavailable
+from app.connectors.inroad_api.tools import SendRefused
 from app.context import builder
 from app.conversations import approvals
 from app.conversations import repository as conversations_repository
@@ -275,6 +276,51 @@ async def _resume(
         await connectors.aclose()
 
 
+# Why a send was refused, in the person's terms; inroad-api's code picks the line.
+SEND_REFUSALS = {
+    "gmail_not_connected": "your Gmail isn't connected yet (Settings, Integrations).",
+    "person_has_no_email": "there is no email address for them yet.",
+    "recipient_do_not_contact": "they are on your do-not-contact list.",
+    "send_cap_reached": "you reached today's sending limit.",
+    "contact_window_active": "you emailed them from another goal recently.",
+    "person_outreach_closed": "they are marked closed.",
+    "outreach_already_sent": "it was already sent.",
+    "previous_message_not_sent": "the earlier message was never sent.",
+}
+
+
+async def _send_or_keep(
+    connectors: Any, user_id: uuid.UUID, payload: dict[str, Any], approve: bool
+) -> str:
+    """Approve sends the approved text word for word; Not now keeps a first
+    message in Review and skips a follow-up."""
+    name = payload.get("person_name") or "them"
+    first = payload.get("sequence_index", 0) == 0
+    if not approve:
+        if not first:
+            return f"Okay, no follow-up to {name} for now."
+        await connectors.api.save_person_draft(
+            user_id, payload["goal_id"], payload["person_id"], payload["subject"], payload["body"]
+        )
+        return "Kept in Review. Open Messages, then Review, to edit or send it. Nothing was sent."
+    try:
+        await connectors.api.send_message(
+            user_id,
+            payload["goal_id"],
+            payload["person_id"],
+            sequence_index=payload.get("sequence_index", 0),
+            subject=payload["subject"],
+            body=payload["body"],
+        )
+    except SendRefused as exc:
+        why = SEND_REFUSALS.get(exc.code, "Inroad could not send it.")
+        return f"Not sent: {why} It waits in Review, so you can send it there once that's fixed."
+    return (
+        f"Sent to {name} from your Gmail. If there's no reply in 7 days, I'll ask you"
+        " before sending a follow-up."
+    )
+
+
 def build_graph_for_notes(state: Any) -> Any:
     """The same graph shape, only to write a note into the thread's state."""
     from langgraph.graph import START, MessagesState, StateGraph
@@ -303,6 +349,8 @@ async def _carry_out(
         if fact is None:
             return "That fact was already decided."
         return f"Remembered: {fact.key}." if approve else "Okay, I won't remember that."
+    if kind == "send_message":
+        return await _send_or_keep(connectors, user_id, payload, approve)
     if not approve:
         return "Okay, I left that as it was."
     if kind == "create_goal":

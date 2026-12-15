@@ -30,6 +30,13 @@ class _Api(FakeApi):
         super().__init__(uuid.uuid4())
         self.goals = goals
         self.draft_calls: list[tuple[str, int]] = []
+        self.quiet: list[dict[str, Any]] = []
+
+    async def quiet_threads(self, user_id: uuid.UUID, goal_id: Any, days: int) -> list[Any]:
+        return self.quiet
+
+    async def company_brief(self, user_id: uuid.UUID, goal_id: Any, domain: str) -> Any:
+        return {"domain": domain, "name": "Acme", "facts": [], "news": [], "people": []}
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
         return {"profile": {}, "goals": self.goals, "saved_companies": []}
@@ -104,3 +111,50 @@ async def test_the_route_queues_one_review_per_person_per_day(api_client):
     assert response.status_code == 202
     assert arq.jobs == [("daily_review_job", user, "c")]
     assert arq.job_ids[0] == f"review:{user}:{datetime.now(UTC).date().isoformat()}"
+
+
+async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_thread(
+    db_session, redis
+):
+    from datetime import date
+
+    from app.agents.message_writer.agent import Message
+    from app.conversations import approvals
+    from app.conversations import repository as conversations_repository
+
+    user, person = uuid.uuid4(), str(uuid.uuid4())
+    top = _goal("Backend job", 1)
+    api = _Api([top])
+    api.quiet = [
+        {
+            "person_id": person,
+            "person_name": "Eva Example",
+            "person_title": "CTO",
+            "domain": "acme.example",
+            "company_name": "Acme",
+            "last_subject": "Hello",
+            "last_body": "Hi Eva, first note",
+            "days_quiet": 8,
+            "next_sequence": 1,
+        }
+    ]
+    earlier: list[dict[str, Any]] = []
+
+    async def write(**kwargs: Any) -> Message:
+        earlier.append(kwargs["earlier"])
+        return Message(subject="Re: Hello", body="Following up on my note")
+
+    notes = await service.review(
+        db_session, _Arq(), api, user_id=user, capability="cap", redis=redis, write=write
+    )
+
+    assert earlier == [{"subject": "Hello", "body": "Hi Eva, first note", "days_ago": 8}]
+    thread = service.review_thread_id(user, date.today())
+    cards = await conversations_repository.cards_for(db_session, user_id=user, thread_id=thread)
+    assert [c["event"]["type"] for c in cards] == ["block", "block", "approval.required"]
+    assert cards[1]["event"]["block"]["kind"] == "draft"
+    taken = await approvals.take(redis, user_id=user, approval_id=cards[2]["event"]["approval_id"])
+    assert taken["kind"] == "send_message"
+    assert taken["payload"]["sequence_index"] == 1
+    assert taken["payload"]["body"] == "Following up on my note"
+    assert "follow-up" in " ".join(notes)

@@ -14,6 +14,14 @@ READ, WRITE = "tools:read", "tools:write"
 READ_KEYS = "llm:keys"
 
 
+class SendRefused(Exception):
+    """inroad-api refused a send; `code` says why, in its own words, no user data."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 class InroadApi:
     """Every call carries the capability inroad-api minted for this turn or
     run; without it inroad-api acts for nobody."""
@@ -136,6 +144,49 @@ class InroadApi:
             scope=WRITE,
             json={"subject": subject, "body": body},
         )
+
+    async def send_message(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        person_id: str,
+        *,
+        sequence_index: int,
+        subject: str,
+        body: str,
+    ) -> dict[str, Any]:
+        """Sends this exact text from the person's Gmail. Irreversible: call it
+        only after the person approved this text. A refusal raises SendRefused
+        with inroad-api's code (gmail_not_connected, person_has_no_email, ...)."""
+        headers = {"X-Inroad-Capability": self._capability} if self._capability else None
+        response = await self._client.request(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/send",
+            scope=WRITE,
+            headers=headers,
+            json={"sequence_index": sequence_index, "subject": subject, "body": body},
+        )
+        if response.status_code in (409, 422, 429):
+            code = (response.json().get("error") or {}).get("code") or "send_refused"
+            raise SendRefused(str(code))
+        if response.status_code >= 400:
+            raise ConnectorUnavailable(
+                f"inroad-api answered {response.status_code}", status=response.status_code
+            )
+        result: dict[str, Any] = response.json()
+        return result
+
+    async def quiet_threads(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, days: int
+    ) -> list[dict[str, Any]]:
+        """Sent messages with no reply for `days`, with room for a follow-up."""
+        body = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/quiet-threads",
+            scope=READ,
+            params={"days": days},
+        )
+        return list(body.get("items", []))
 
     async def request_research(
         self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]

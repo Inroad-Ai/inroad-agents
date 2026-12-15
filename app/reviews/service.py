@@ -1,18 +1,23 @@
 """The daily review: for each active goal, most important first, look for
 new matches when the last search is a week old and ask for the day's drafts.
-The top goal gets more of the day's drafts. Every goal leaves an episode, so
-Ask Inroad can tell the person what was done. Nothing is ever sent."""
+The top goal gets more of the day's drafts. Sent messages that went quiet
+get a written follow-up the person approves in that day's review thread;
+nothing is sent without that approval. Every goal leaves an episode, so Ask
+Inroad can tell the person what was done."""
 
 from __future__ import annotations
 
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connectors.base import ConnectorUnavailable
+from app.conversations import approvals
+from app.conversations import repository as conversations_repository
 from app.core.logging import exception_fields
 from app.memory import repository as memory_repository
 from app.runs import repository as runs_repository
@@ -23,10 +28,27 @@ logger = logging.getLogger(__name__)
 REPLAN_AFTER = timedelta(days=7)
 # Drafts per goal by priority rank; goals past the list get none today.
 DRAFTS_BY_RANK = (3, 1, 1)
+QUIET_DAYS = 7
+FOLLOW_UPS_PER_DAY = 3
+_REVIEW_THREADS = uuid.UUID("6f1c2a54-2b0e-4c55-9d7e-3f8a1b2c4d5e")
+
+Writer = Callable[..., Awaitable[Any]]
+
+
+def review_thread_id(user_id: uuid.UUID, day: date) -> str:
+    """One Ask thread per person per day holds that day's follow-ups."""
+    return str(uuid.uuid5(_REVIEW_THREADS, f"{user_id}:{day.isoformat()}"))
 
 
 async def review(
-    db: AsyncSession, arq: Any, api: Any, *, user_id: uuid.UUID, capability: str | None
+    db: AsyncSession,
+    arq: Any,
+    api: Any,
+    *,
+    user_id: uuid.UUID,
+    capability: str | None,
+    redis: Any = None,
+    write: Writer | None = None,
 ) -> list[str]:
     context = await api.context(user_id)
     goals = sorted(
@@ -35,6 +57,7 @@ async def review(
     )
     now = datetime.now(UTC)
     notes = []
+    cards: list[dict[str, Any]] = []
     for goal, drafts_wanted in zip(goals, DRAFTS_BY_RANK, strict=False):
         goal_id = uuid.UUID(str(goal["id"]))
         last = await runs_repository.latest_plan_at(db, user_id=user_id, goal_id=goal_id)
@@ -54,7 +77,21 @@ async def review(
         except ConnectorUnavailable as exc:
             logger.warning("review.drafts_failed", extra={"extra_fields": exception_fields(exc)})
             drafts = []
-        note = _note(str(goal.get("title") or "your goal"), drafts, searching)
+        proposed = 0
+        if redis is not None and write is not None:
+            found = await _follow_ups(
+                redis,
+                api,
+                write,
+                user_id=user_id,
+                goal=goal,
+                profile=context.get("profile"),
+                room=FOLLOW_UPS_PER_DAY
+                - sum(c["event"]["type"] == "approval.required" for c in cards),
+            )
+            cards += found
+            proposed = sum(c["event"]["type"] == "approval.required" for c in found)
+        note = _note(str(goal.get("title") or "your goal"), drafts, searching, proposed)
         await memory_repository.add_episode(
             db,
             user_id=user_id,
@@ -64,12 +101,129 @@ async def review(
             outcome={"trigger": "daily_review", "drafts": drafts, "searching": searching},
         )
         notes.append(note)
+    if cards:
+        await _post_review(db, user_id=user_id, day=now.date(), cards=cards)
     await db.commit()
     return notes
 
 
-def _note(title: str, drafts: list[dict[str, Any]], searching: bool) -> str:
+async def _follow_ups(
+    redis: Any,
+    api: Any,
+    write: Writer,
+    *,
+    user_id: uuid.UUID,
+    goal: dict[str, Any],
+    profile: Any,
+    room: int,
+) -> list[dict[str, Any]]:
+    """For each quiet sent message: a follow-up written from the earlier
+    message and the company's research, shown with a card that sends it only
+    if the person approves."""
+    if room <= 0:
+        return []
+    try:
+        quiet = await api.quiet_threads(user_id, goal["id"], QUIET_DAYS)
+    except ConnectorUnavailable as exc:
+        logger.warning("review.quiet_failed", extra={"extra_fields": exception_fields(exc)})
+        return []
+    cards: list[dict[str, Any]] = []
+    for thread in quiet[:room]:
+        try:
+            brief = await api.company_brief(user_id, goal["id"], thread["domain"])
+            message = await write(
+                sender={
+                    "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
+                    "profile": profile,
+                },
+                company={k: v for k, v in brief.items() if k != "people"},
+                person={"name": thread["person_name"], "title": thread.get("person_title")},
+                angle="",
+                earlier={
+                    "subject": thread["last_subject"],
+                    "body": thread["last_body"],
+                    "days_ago": thread["days_quiet"],
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - one failed follow-up must not stop the review
+            logger.warning("review.follow_up_failed", extra={"extra_fields": exception_fields(exc)})
+            continue
+        payload = {
+            "goal_id": str(goal["id"]),
+            "person_id": str(thread["person_id"]),
+            "person_name": thread["person_name"],
+            "sequence_index": thread["next_sequence"],
+            "subject": message.subject,
+            "body": message.body,
+        }
+        approval_id = await approvals.create(
+            redis, user_id=user_id, kind="send_message", payload=payload
+        )
+        company = thread.get("company_name") or thread["domain"]
+        cards += [
+            {
+                "after": 0,
+                "event": {
+                    "type": "block",
+                    "block": {
+                        "kind": "draft",
+                        "subject": message.subject,
+                        "body": message.body,
+                        "personName": thread["person_name"],
+                        "company": company,
+                    },
+                },
+            },
+            {
+                "after": 0,
+                "event": {
+                    "type": "approval.required",
+                    "approval_id": approval_id,
+                    "block": {
+                        "kind": "confirm",
+                        "approvalId": approval_id,
+                        "title": f"Send this follow-up to {thread['person_name']}?",
+                        "detail": f"No reply in {thread['days_quiet']} days. It goes from your"
+                        " Gmail exactly as written. Not now skips it.",
+                        "action": "send_message",
+                    },
+                },
+            },
+        ]
+    return cards
+
+
+async def _post_review(
+    db: AsyncSession, *, user_id: uuid.UUID, day: date, cards: list[dict[str, Any]]
+) -> None:
+    """The day's follow-ups as an Ask thread, so the person approves each one there."""
+    thread_id = review_thread_id(user_id, day)
+    row, _ = await conversations_repository.ensure(
+        db, user_id=user_id, thread_id=thread_id, title=f"Daily review, {day:%d %b}"
+    )
+    if row is None:
+        return
+    asks = sum(c["event"]["type"] == "approval.required" for c in cards)
+    intro = {
+        "after": 0,
+        "event": {
+            "type": "block",
+            "block": {
+                "kind": "text",
+                "text": f"{asks} sent message{'s' if asks != 1 else ''} got no reply in"
+                f" {QUIET_DAYS} days. I wrote a follow-up for each; approve the ones to send.",
+            },
+        },
+    }
+    await conversations_repository.add_cards(
+        db, user_id=user_id, thread_id=thread_id, cards=[intro, *cards]
+    )
+
+
+def _note(title: str, drafts: list[dict[str, Any]], searching: bool, follow_ups: int = 0) -> str:
     parts = []
+    if follow_ups:
+        parts.append(f"wrote {follow_ups} follow-up(s) to approve in today's review thread")
     if drafts:
         listed = ", ".join(
             f"{'a follow-up to' if d.get('kind') == 'follow_up' else 'a first message to'} "

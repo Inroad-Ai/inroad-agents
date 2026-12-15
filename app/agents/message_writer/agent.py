@@ -27,13 +27,16 @@ async def write(
     company: dict[str, Any],
     person: dict[str, Any],
     angle: str,
+    earlier: dict[str, Any] | None = None,
 ) -> Message:
+    """A first message, or with `earlier` (subject, body, days_ago) a follow-up to it."""
     prompt = load_prompt(
         "message_writer",
         sender=json.dumps(sender)[:3000],
         company=json.dumps(company)[:6000],
         person=json.dumps(person)[:1000],
         angle=angle[:500] or "none given",
+        earlier=json.dumps(earlier)[:3000] if earlier else "none: this is a first message",
     )
     answer = await structured(choice, Message).ainvoke(prompt.text)
     return clean(Message.model_validate(answer))

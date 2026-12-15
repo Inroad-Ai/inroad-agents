@@ -10,6 +10,7 @@ from typing import Any
 from app.agents.concierge import tools as concierge_tools
 from app.agents.concierge.tools import TurnDeps, build_tools
 from app.agents.message_writer.agent import Message
+from app.connectors.inroad_api.tools import SendRefused
 from app.context.builder import ContextPack
 from app.conversations import approvals
 from app.streaming.emitter import Emitter
@@ -23,6 +24,8 @@ class _Api(FakeApi):
         super().__init__(uuid.uuid4())
         self.research_reads = 0
         self.saved_drafts: list[dict[str, Any]] = []
+        self.sent: list[dict[str, Any]] = []
+        self.refuse: str | None = None
 
     async def company_brief(self, user_id, goal_id, domain):
         done = self.research_reads >= 2
@@ -68,6 +71,12 @@ class _Api(FakeApi):
 
     async def save_person_draft(self, user_id, goal_id, person_id, subject, body):
         self.saved_drafts.append({"person": person_id, "subject": subject})
+
+    async def send_message(self, user_id, goal_id, person_id, *, sequence_index, subject, body):
+        if self.refuse:
+            raise SendRefused(self.refuse)
+        self.sent.append({"person": person_id, "seq": sequence_index, "body": body})
+        return {"message_id": "m1", "thread_id": "t1"}
 
 
 class _Tools:
@@ -117,11 +126,7 @@ async def test_researching_a_company_streams_its_steps_and_returns_what_was_foun
     assert "Eva Example" in out and "Leads early-stage deals" in out
 
 
-async def test_a_written_message_is_shown_and_kept_only_after_approval(
-    db_session, redis, log, monkeypatch
-):
-    from app.conversations.service import _carry_out
-
+async def _written(db_session, redis, log, monkeypatch, key: str):
     async def write(choice, **kwargs):
         assert kwargs["person"]["name"] == "Eva Example"
         return Message(subject="WAIVS and impact tech", body="Hi Eva, ...")
@@ -133,21 +138,25 @@ async def test_a_written_message_is_shown_and_kept_only_after_approval(
     monkeypatch.setattr(concierge_tools, "resolve", resolve)
     tools = _Tools()
     tools.api.research_reads = 2
-    deps = _deps(db_session, redis, log, "turn:w1", tools)
+    deps = _deps(db_session, redis, log, key, tools)
     writer = next(t for t in build_tools(deps) if t.name == "write_message")
-
     await writer.ainvoke(
         {"domain": "4impact.vc", "person_id": PERSON, "angle": "raising a seed round"}
     )
-
-    events = await log.read_after("turn:w1", 0)
+    events = await log.read_after(key, 0)
     (draft,) = [e.block for e in events if e.type == "block" and e.block["kind"] == "draft"]
     assert draft["subject"] == "WAIVS and impact tech" and draft["personName"] == "Eva Example"
     (card,) = [e for e in events if e.type == "approval.required"]
-    assert tools.api.saved_drafts == []  # nothing kept before approval
+    assert card.block["action"] == "send_message"
+    assert tools.api.sent == [] and tools.api.saved_drafts == []  # nothing before approval
     taken = await approvals.take(redis, user_id=deps.user_id, approval_id=card.approval_id)
+    return tools, deps, taken
 
-    note = await _carry_out(
+
+async def _decide(db_session, log, tools, deps, taken, approve: bool) -> str:
+    from app.conversations.service import _carry_out
+
+    return await _carry_out(
         db_session,
         None,
         Emitter(log, "turn:w2"),
@@ -155,10 +164,38 @@ async def test_a_written_message_is_shown_and_kept_only_after_approval(
         deps.user_id,
         taken["kind"],
         taken["payload"],
-        True,
+        approve,
     )
+
+
+async def test_approving_a_written_message_sends_exactly_that_text(
+    db_session, redis, log, monkeypatch
+):
+    tools, deps, taken = await _written(db_session, redis, log, monkeypatch, "turn:w1")
+
+    note = await _decide(db_session, log, tools, deps, taken, True)
+
+    assert tools.api.sent == [{"person": PERSON, "seq": 0, "body": "Hi Eva, ..."}]
+    assert "Sent" in note and "follow-up" in note
+
+
+async def test_not_now_keeps_the_message_in_review_unsent(db_session, redis, log, monkeypatch):
+    tools, deps, taken = await _written(db_session, redis, log, monkeypatch, "turn:w3")
+
+    note = await _decide(db_session, log, tools, deps, taken, False)
+
+    assert tools.api.sent == []
     assert tools.api.saved_drafts == [{"person": PERSON, "subject": "WAIVS and impact tech"}]
-    assert "Review" in note and "sent" in note
+    assert "Review" in note and "Nothing was sent" in note
+
+
+async def test_a_refused_send_says_why(db_session, redis, log, monkeypatch):
+    tools, deps, taken = await _written(db_session, redis, log, monkeypatch, "turn:w4")
+    tools.api.refuse = "gmail_not_connected"
+
+    note = await _decide(db_session, log, tools, deps, taken, True)
+
+    assert tools.api.sent == [] and "Gmail" in note and "Not sent" in note
 
 
 async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(

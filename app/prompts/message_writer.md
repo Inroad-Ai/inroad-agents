@@ -13,6 +13,14 @@ You write one first message from the sender to one person at a company. It goes 
 - No source links, brackets or citations in the message: the sources are for the sender, not the reader.
 - Never include anything marked private about the sender, an email address or phone number you were not given, or a claim the research does not support.
 
+## A follow-up
+
+If an earlier message is given below, it was sent and got no reply. Write a follow-up instead of a first message:
+- 40 to 90 words. Refer to the earlier message in one short clause, never repeat it.
+- Add one new, specific, true thing from the research that makes it worth answering now. Never guilt or pressure them for not replying.
+- Keep the same small ask, or make it smaller.
+- Subject: "Re: " followed by the earlier subject.
+
 ## The sender
 
 ${sender}
@@ -28,5 +36,9 @@ ${person}
 ## The angle the sender asked for
 
 ${angle}
+
+## The earlier message
+
+${earlier}
 
 Return the subject and the body.
