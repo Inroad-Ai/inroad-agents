@@ -49,15 +49,24 @@ It also found important issues in plan clean-up, fit scoring, saves, thread conc
 - **Daily review, Boardy-style, off by default** (`INROAD_AGENTS_DAILY_REVIEW_ENABLED` in inroad-api): each user with an active goal is handed to agents once a day. For each goal, most important first, agents starts a new search when the last is a week old and asks for the day's drafts (3 for the top goal, 1 for the next two): a first message for new companies with a contact, a follow-up where a sent message went quiet. Drafts wait in Review; nothing is sent. Each goal leaves an episode that Ask Inroad reads.
 - **Goal reorder for users:** `POST /api/goals/order` in inroad-api.
 
+## Projects, threads, goal edits and fit rules (15 December, later)
+
+- **Projects** (`app/projects/`, `/api/projects` in inroad-api, the web's Projects screens in live mode):
+  - A request ("Find 10 more companies like Ledgerline") runs as steps: find (a search plan shaped by the request, with what we hold on a named company), research (waits for inroad-api), people, draft, then review.
+  - Every step is safe to rerun, and a cron requeues running projects after a restart. Pause and resume are honoured between steps.
+  - Approving only marks a project done. Drafts wait in Review; nothing is sent.
+  - Founder projects stop at review after saving customers.
+- **Ask threads from the server:** list, open (history from the checkpointer) and delete. Threads untouched for 30 days are deleted with their history. A new thread never inherits history left under a reused id.
+- **Plan progress** streams into the Ask answer that started it.
+- **Goal edits:** an edit that changes what a job-seeker goal searches for starts a new search when agents is on. It counts against the find-matches quota.
+- **Goal order:** drag or move goals in Settings (`POST /api/goals/order`).
+- **Fit rules:** agents follows inroad-api's location, seniority (years of experience now in the context), and management rules, so agent matches reach Today.
+
 ## Deferred (next steps)
 
-- Re-planning on goal changes. Goal creation and profile changes already start a run that is handed off; an edit to a goal's intent does not yet.
-- The founder hand-off (decision 4): it needs an inroad-api tool to save founder results (buyers, emails, proof), or Ali's results screen loses them.
-- Drag-to-reorder in the web app (the endpoint exists).
-- Web: the Ask thread list and history from the server (the browser keeps threads today; the server keeps the history the model reads), and following a started plan's progress (`/api/ask/plans/{id}/events` exists).
-- pgvector semantic memory.
+- pgvector semantic memory: needs the shared Postgres on the `pgvector/pgvector:pg15` image (the data volume is kept); waiting for approval.
+- The founder hand-off (decision 4): it needs an inroad-api tool to save founder results (buyers, emails, proof).
 - Account deletion in inroad-api, which should then call `agents_client.delete_user`.
-- Planner stability: keep the better of the planner's plan and the default plan (see evals/EVALUATION.md).
-- Founder ranking signals.
-- Company search speed: 60 ms for common words, about 0.7 s for rare ones over 287k rows. A trigram index needs the query rewritten (one condition per word) as well as `pg_trgm`.
-- Tests for inroad-api's internal tools were written after the code, not before (the newer ones were written first).
+- Planner stability: keep the better of the planner's plan and the default plan.
+- Founder ranking signals; inroad-api's skills rule (agents' job items carry no skills).
+- Company search speed: a trigram index needs the query rewritten as well as `pg_trgm`.
