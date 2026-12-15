@@ -141,19 +141,31 @@ async def _find(
     return "next"
 
 
+def _researched(company: dict[str, Any]) -> bool:
+    return bool(company.get("researched")) or company.get("research") == "done"
+
+
 async def _research(
     db: AsyncSession, log: EventLog, api: Any, sourcing: Any, project: Project, capability: str
 ) -> Outcome:
     domains = [c["domain"] for c in project.companies]
-    rows = await _api(api, capability).company_status(project.user_id, project.goal_id, domains)
+    tools = _api(api, capability)
+    if not any(c.get("research_requested") for c in project.companies):
+        # Every company the project saved, not only the few a save researches.
+        await tools.request_research(project.user_id, project.goal_id, domains)
+        project.companies = [{**c, "research_requested": True} for c in project.companies]
+    rows = await tools.company_status(project.user_id, project.goal_id, domains)
     statuses = {s["domain"]: s for s in rows}
     project.companies = [{**c, **statuses.get(c["domain"], {})} for c in project.companies]
-    done = all(c.get("researched") for c in project.companies)
-    if not done and datetime.now(UTC) - project.step_started_at < RESEARCH_WAIT:
+    queued = [c for c in project.companies if not _researched(c) and c.get("research") == "queued"]
+    if queued and datetime.now(UTC) - project.step_started_at < RESEARCH_WAIT:
         await db.commit()
         return "later"
-    researched = sum(1 for c in project.companies if c.get("researched"))
-    _goto(project, "people", f"Researched {researched} of {len(domains)} companies.")
+    done = sum(1 for c in project.companies if _researched(c))
+    unread = len(domains) - done
+    note = f"Researched {done} of {len(domains)} companies"
+    note += f"; {unread} could not be read." if unread else "."
+    _goto(project, "people", note)
     await db.commit()
     return "next"
 
@@ -161,10 +173,43 @@ async def _research(
 async def _people(
     db: AsyncSession, log: EventLog, api: Any, sourcing: Any, project: Project, capability: str
 ) -> Outcome:
-    found = sum(1 for c in project.companies if c.get("has_contact"))
-    _goto(project, "draft", f"Found the right person at {found} of {len(project.companies)}.")
+    targets = [
+        c["domain"] for c in project.companies if _researched(c) and not c.get("has_contact")
+    ]
+    outcomes: dict[str, str] = {}
+    if targets:
+        rows = await _api(api, capability).find_people(project.user_id, project.goal_id, targets)
+        outcomes = {r["domain"]: r["outcome"] for r in rows}
+    project.companies = [
+        {
+            **c,
+            "people": outcomes.get(c["domain"], c.get("people")),
+            "has_contact": bool(c.get("has_contact")) or outcomes.get(c["domain"]) == "found",
+        }
+        for c in project.companies
+    ]
+    _goto(project, "draft", _people_note(project.companies, outcomes))
     await db.commit()
     return "next"
+
+
+def _people_note(companies: list[dict[str, Any]], outcomes: dict[str, str]) -> str:
+    total = len(companies)
+    reached = sum(1 for c in companies if c.get("has_contact"))
+    counts = {o: list(outcomes.values()).count(o) for o in set(outcomes.values())}
+    parts = [f"Found someone to write to at {reached} of {total} companies."]
+    if counts.get("found"):
+        parts.append(f"Hunter found {counts['found']} where the company's site named no one.")
+    if counts.get("no_key"):
+        parts.append(
+            f"{counts['no_key']} sites name no one: connect Hunter in Integrations "
+            "to look people up there."
+        )
+    if counts.get("no_one"):
+        parts.append(f"Hunter found no one at {counts['no_one']}.")
+    if counts.get("cap_reached"):
+        parts.append("Your contact lookups for this month are used up; they reset on the 1st.")
+    return " ".join(parts)
 
 
 async def _draft(
@@ -181,11 +226,13 @@ async def _draft(
     drafted = {d["domain"] for d in drafts}
     project.companies = [{**c, "drafted": c["domain"] in drafted} for c in project.companies]
     count = len(drafted)
-    _goto(
-        project,
-        "review",
-        f"{count} draft{'' if count == 1 else 's'} waiting in Review. Nothing was sent.",
-    )
+    found = project.note or ""  # what the people step found, kept for the person
+    if count:
+        note = f"{count} draft{'' if count == 1 else 's'} waiting in Review. Nothing was sent."
+    else:
+        note = "No drafts: there was no one to write to."
+    note = f"{note} {found}".strip()
+    _goto(project, "review", note)
     project.status = "waiting"
     await db.commit()
     return "stop"

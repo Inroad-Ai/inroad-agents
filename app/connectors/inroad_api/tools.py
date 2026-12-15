@@ -86,6 +86,30 @@ class InroadApi:
         )
         return list(body["started"])
 
+    async def request_research(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
+    ) -> list[str]:
+        """Research for those of the goal's companies not researched or queued yet."""
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/research",
+            scope=WRITE,
+            json={"domains": domains},
+        )
+        return list(body["queued"])
+
+    async def find_people(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
+    ) -> list[dict[str, Any]]:
+        """Looks people up with the user's own keys where a site named no one."""
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people",
+            scope=WRITE,
+            json={"domains": domains},
+        )
+        return list(body["items"])
+
     async def company_status(
         self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
     ) -> list[dict[str, Any]]:

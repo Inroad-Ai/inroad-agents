@@ -58,3 +58,20 @@ async def test_drafts_can_be_limited_to_some_companies():
     await _api(handler).draft_today(uuid.uuid4(), uuid.uuid4(), 3)
 
     assert bodies == [{"limit": 2, "domains": ["a.example"]}, {"limit": 3}]
+
+
+async def test_a_project_asks_for_research_and_people_with_the_users_capability():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/research"):
+            return httpx.Response(200, json={"queued": ["a.example"]})
+        return httpx.Response(200, json={"items": [{"domain": "a.example", "outcome": "found"}]})
+
+    user, goal = uuid.uuid4(), uuid.uuid4()
+    api = _api(handler)
+    assert await api.request_research(user, goal, ["a.example"]) == ["a.example"]
+    assert (await api.find_people(user, goal, ["a.example"]))[0]["outcome"] == "found"
+    assert [r.url.path.rsplit("/", 1)[-1] for r in seen] == ["research", "people"]
+    assert all(r.headers["X-Inroad-Capability"] == "cap-1" for r in seen)

@@ -22,16 +22,35 @@ class _Arq:
 
 
 class _Api(FakeApi):
-    def __init__(self, researched: bool = True) -> None:
+    def __init__(
+        self, researched: bool = True, research: str = "done", people: str = "no_key"
+    ) -> None:
         super().__init__(uuid.uuid4())
         self.researched = researched
+        self.research = research
+        self.people = people
         self.drafted: list[list[str]] = []
+        self.research_requests: list[list[str]] = []
+        self.people_requests: list[list[str]] = []
 
     async def company_status(self, user_id: uuid.UUID, goal_id: Any, domains: list[str]):
         return [
-            {"domain": d, "researched": self.researched, "has_contact": d != "b.example"}
+            {
+                "domain": d,
+                "researched": self.researched,
+                "research": self.research,
+                "has_contact": d != "b.example",
+            }
             for d in domains
         ]
+
+    async def request_research(self, user_id: uuid.UUID, goal_id: Any, domains: list[str]):
+        self.research_requests.append(list(domains))
+        return list(domains)
+
+    async def find_people(self, user_id: uuid.UUID, goal_id: Any, domains: list[str]):
+        self.people_requests.append(list(domains))
+        return [{"domain": d, "outcome": self.people} for d in domains]
 
     async def draft_today(self, user_id, goal_id, limit, domains=None):
         self.drafted.append(list(domains or []))
@@ -86,13 +105,48 @@ async def test_a_project_walks_every_step_and_stops_for_review(db_session, log, 
     assert "1 draft" in (project.note or "") and "Review" in (project.note or "")
 
 
-async def test_research_waits_and_tries_again_later(db_session, log, redis, found):
-    user, api = uuid.uuid4(), _Api(researched=False)
+async def test_research_is_asked_for_every_company_once_and_waited_on_while_queued(
+    db_session, log, redis, found
+):
+    user, api = uuid.uuid4(), _Api(researched=False, research="queued")
     project = await service.create(
         db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
     )
     assert (await _run(db_session, log, redis, api, project))[-1] == "later"
+    assert (await _run(db_session, log, redis, api, project))[-1] == "later"
     assert project.step == "research" and project.status == "running"
+    assert api.research_requests == [["a.example", "b.example"]]  # asked once, for all
+
+
+async def test_research_that_could_not_be_read_does_not_hold_the_project(
+    db_session, log, redis, found
+):
+    user, api = uuid.uuid4(), _Api(researched=False, research="failed")
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await _run(db_session, log, redis, api, project)
+    assert project.step == "review"
+
+
+async def test_people_are_looked_up_where_the_site_named_no_one(db_session, log, redis, found):
+    user, api = uuid.uuid4(), _Api(people="found")
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await _run(db_session, log, redis, api, project)
+    assert api.people_requests == [["b.example"]]  # a.example already had someone
+    assert api.drafted == [["a.example", "b.example"]]
+
+
+async def test_without_hunter_the_project_says_how_to_find_people(db_session, log, redis, found):
+    user, api = uuid.uuid4(), _Api(people="no_key")
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await _run(db_session, log, redis, api, project)
+    note = project.note or ""
+    assert "Hunter" in note and "Integrations" in note
 
 
 async def test_a_paused_project_does_not_move_until_resumed(db_session, log, redis, found):
