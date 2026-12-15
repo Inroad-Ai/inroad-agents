@@ -265,13 +265,12 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         active = d.pack.active_goals()
         return str(active[0]["id"]) if active else None
 
-    async def research_company(domain: str, goal_id: str | None = None) -> str:
+    async def research_company(domain: str) -> str:
         """Research one company in depth: what it does, recent news, its people
         and who to contact, with sources. Takes up to 3 minutes; each step shows
         live. Use it when the person asks who to reach out to at a company, how
-        to approach it, or about a company we hold no research on. goal_id: the
-        goal this is for (defaults to their most important goal)."""
-        gid = goal_for(goal_id)
+        to approach it, or about a company we hold no research on."""
+        gid = goal_for(None)
         if gid is None:
             return "The person has no active goal to research this for."
         async with d.emitter.tool("research_company", "Researching the company", domain) as tool:
@@ -306,11 +305,11 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         # A brief carries facts, news and people; it needs more room than a search.
         return _clip({**brief, "goal_id": gid}, limit=12000)
 
-    async def look_up_people(domain: str, goal_id: str | None = None) -> str:
+    async def look_up_people(domain: str) -> str:
         """Look up people at a researched company with the person's own Hunter
         key, when its site names no one to write to. Spends one of their monthly
         lookups."""
-        gid = goal_for(goal_id)
+        gid = goal_for(None)
         if gid is None:
             return "The person has no active goal."
         async with d.emitter.tool(
@@ -330,14 +329,12 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             )
         return _clip({"outcome": outcome, "people": brief.get("people", [])})
 
-    async def write_message(
-        domain: str, person_id: str, angle: str = "", goal_id: str | None = None
-    ) -> str:
+    async def write_message(domain: str, person_id: str, angle: str = "") -> str:
         """Write a first message to one person at a researched company, from the
         person's point of view and grounded in the research. It is shown in the
         chat; the person approves before it is kept in Review. Nothing is sent.
         angle: what the person wants from them (e.g. "raising a seed round")."""
-        gid = goal_for(goal_id)
+        gid = goal_for(None)
         if gid is None:
             return "The person has no active goal."
         brief = await d.tools.api.company_brief(d.user_id, gid, domain)
