@@ -20,6 +20,7 @@ from app.conversations import approvals
 from app.conversations import repository as conversations_repository
 from app.core.logging import exception_fields
 from app.memory import repository as memory_repository
+from app.reviews import watcher
 from app.runs import repository as runs_repository
 from app.runs import service as runs_service
 
@@ -49,6 +50,7 @@ async def review(
     capability: str | None,
     redis: Any = None,
     write: Writer | None = None,
+    sourcing: Any = None,
 ) -> list[str]:
     context = await api.context(user_id)
     goals = sorted(
@@ -118,6 +120,13 @@ async def review(
             outcome={"trigger": "daily_review", "drafts": drafts, "searching": searching},
         )
         notes.append(note)
+    if redis is not None and sourcing is not None:
+        for line in await watcher.news(
+            redis, sourcing, user_id=user_id, companies=context.get("saved_companies", [])
+        ):
+            cards.append(
+                {"after": 0, "event": {"type": "block", "block": {"kind": "text", "text": line}}}
+            )
     if cards:
         await _post_review(db, user_id=user_id, day=now.date(), cards=cards)
     await db.commit()
@@ -289,17 +298,21 @@ async def _post_review(
     if row is None:
         return
     asks = sum(c["event"]["type"] == "approval.required" for c in cards)
+    news = sum(
+        c["event"]["block"].get("kind") == "text" for c in cards if c["event"]["type"] == "block"
+    )
+    parts = []
+    if asks:
+        parts.append(
+            f"I wrote {asks} message{'s' if asks != 1 else ''} for you: first messages to new"
+            f" contacts, and follow-ups where {QUIET_DAYS} days passed with no reply. Each goes"
+            " out only if you press Send it."
+        )
+    if news:
+        parts.append(f"{news} piece{'s' if news != 1 else ''} of news about your companies:")
     intro = {
         "after": 0,
-        "event": {
-            "type": "block",
-            "block": {
-                "kind": "text",
-                "text": f"I wrote {asks} message{'s' if asks != 1 else ''} for you today: first"
-                f" messages to new contacts, and follow-ups where {QUIET_DAYS} days passed with"
-                " no reply. Each goes out only if you press Send it.",
-            },
-        },
+        "event": {"type": "block", "block": {"kind": "text", "text": " ".join(parts)}},
     }
     await conversations_repository.add_cards(
         db, user_id=user_id, thread_id=thread_id, cards=[intro, *cards]

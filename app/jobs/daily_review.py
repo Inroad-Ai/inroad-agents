@@ -29,6 +29,7 @@ async def daily_review_job(ctx: dict[str, Any], user_id: str, capability: str | 
                 capability=capability,
                 redis=ctx["redis"],
                 write=write,
+                sourcing=tools.sourcing,
             )
     finally:
         await tools.aclose()

@@ -32,6 +32,7 @@ class _Api(FakeApi):
         self.draft_calls: list[tuple[str, int]] = []
         self.quiet: list[dict[str, Any]] = []
         self.fresh: list[dict[str, Any]] = []
+        self.saved: list[dict[str, Any]] = []
 
     async def fresh_contacts(self, user_id: uuid.UUID, goal_id: Any, limit: int) -> list[Any]:
         return self.fresh[:limit]
@@ -43,7 +44,7 @@ class _Api(FakeApi):
         return {"domain": domain, "name": "Acme", "facts": [], "news": [], "people": []}
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
-        return {"profile": {}, "goals": self.goals, "saved_companies": []}
+        return {"profile": {}, "goals": self.goals, "saved_companies": self.saved}
 
     async def draft_today(self, user_id: uuid.UUID, goal_id: Any, limit: int) -> list[Any]:
         self.draft_calls.append((str(goal_id), limit))
