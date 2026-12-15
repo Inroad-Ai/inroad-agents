@@ -98,6 +98,18 @@ def founder(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     )
 
 
+def founder_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    """A founder run handed off from inroad-api: its own pipeline, stage by stage."""
+    stages = ("customer_search", "buyer_picker", "email_finder", "founder_saver")
+    return PlanSpec(
+        missions=[
+            MissionSpec(id=f"m{i}", agent=agent, brief={}, after=[f"m{i - 1}"] if i > 1 else [])
+            for i, agent in enumerate(stages, start=1)
+        ],
+        rationale="Founder customer search, handed off",
+    )
+
+
 def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     query = _short([goal.get("title") or ""] + _strings(goal.get("intent")), 1) or ["companies"]
     return PlanSpec(
@@ -116,5 +128,9 @@ PLAYBOOKS: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
 }
 
 
-def default_plan(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+def default_plan(
+    goal: dict[str, Any], profile: dict[str, Any], *, handed_off: bool = False
+) -> PlanSpec:
+    if handed_off and goal.get("journey") == "founder":
+        return founder_run(goal, profile)
     return PLAYBOOKS.get(goal.get("journey", ""), general)(goal, profile)

@@ -146,7 +146,14 @@ async def execute(
         if goal is None:
             error_code = "goal_not_found"
             raise LookupError("goal not found")
-        plan, planner = await make_plan(user_id, goal, pack.profile, tools.keys, request=request)
+        plan, planner = await make_plan(
+            user_id,
+            goal,
+            pack.profile,
+            tools.keys,
+            request=request,
+            handed_off=api_run_id is not None,
+        )
         await repository.start_plan(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
         )
@@ -164,7 +171,7 @@ async def execute(
         )
         results = await run_plan(db, plan_id=plan_id, plan=plan, ctx=ctx, emitter=emitter)
         status, error_code = outcome_of(
-            results, {m.id for m in plan.missions if m.agent == "match_saver"}
+            results, {m.id for m in plan.missions if m.agent in ("match_saver", "founder_saver")}
         )
         outcome = outcome_line(plan, results)
         summaries = {k: r.summary for k, r in results.items()}

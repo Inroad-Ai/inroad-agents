@@ -27,10 +27,14 @@ async def make_plan(
     profile: dict[str, Any],
     resolver: KeyResolver,
     request: str | None = None,
+    handed_off: bool = False,
 ) -> tuple[PlanSpec, str]:
     """(plan, planned_by): planned_by is the model id, or "playbook". `request`
     is what the person asked for this time (a project's sentence), if anything."""
-    fallback = default_plan(goal, profile)
+    fallback = default_plan(goal, profile, handed_off=handed_off)
+    if handed_off and goal.get("journey") == "founder":
+        # The founder pipeline's stages run in their fixed order; there is nothing to plan.
+        return validate_plan(fallback), "playbook"
     try:
         choice = await resolve(user_id, AgentRole.PLANNER, resolver)
         prompt = load_prompt(

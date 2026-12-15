@@ -188,6 +188,35 @@ class InroadApi:
         )
         return list(body.get("items", []))
 
+    async def start_founder_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
+    ) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/stages/{stage}",
+            scope=WRITE,
+        )
+
+    async def founder_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/stages/{stage}",
+            scope=READ,
+        )
+        return result
+
+    async def save_founder_result(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/result",
+            scope=WRITE,
+        )
+        return result
+
     async def request_research(
         self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
     ) -> list[str]:
