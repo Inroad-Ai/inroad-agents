@@ -35,6 +35,8 @@ class ThreadList(BaseModel):
 class HistoryMessage(BaseModel):
     role: Literal["user", "assistant"]
     text: str
+    # The cards the answer showed, as the live events that made them.
+    cards: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class History(BaseModel):

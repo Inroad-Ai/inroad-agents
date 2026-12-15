@@ -100,8 +100,8 @@ async def test_open_a_thread_shows_its_messages_without_tool_traffic(api_client,
     )
     assert response.json() == {
         "items": [
-            {"role": "user", "text": "Find fintech companies"},
-            {"role": "assistant", "text": "Here are three."},
+            {"role": "user", "text": "Find fintech companies", "cards": []},
+            {"role": "assistant", "text": "Here are three.", "cards": []},
         ]
     }
     stranger = await api_client.get(

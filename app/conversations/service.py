@@ -108,6 +108,11 @@ async def run_turn(
         messages = await _run_turn(
             state, emitter, user_id, thread_id, text, capability, str(goal_id) if goal_id else None
         )
+        if messages:
+            turn = sum(isinstance(m, HumanMessage) for m in messages)
+            await _keep_cards_safely(
+                state, user_id, thread_id, stream_key(thread_id, turn_id), turn
+            )
     if messages:
         await _remember_thread(user_id, thread_id, capability, messages)
 
@@ -239,6 +244,22 @@ async def _resume(
             note = await _carry_out(
                 db, state, emitter, connectors, user_id, kind, payload, approve, capability
             )
+            turn = await conversations_repository.decide_card(
+                db,
+                user_id=user_id,
+                thread_id=thread_id,
+                approval_id=approval_id,
+                decision="approve" if approve else "reject",
+            )
+            if turn is not None:
+                await keep_cards(
+                    db,
+                    state.event_log,
+                    user_id=user_id,
+                    thread_id=thread_id,
+                    key=emitter.stream_key,
+                    after=turn,
+                )
             await db.commit()
         await emitter.emit(BlockEvent(block={"kind": "text", "text": note}))
         # The thread remembers the decision, so the next turn knows it.
@@ -358,16 +379,83 @@ async def _carry_out(
     return "Nothing to do."
 
 
-async def history(checkpointer: Any, thread_id: str) -> list[dict[str, str]]:
-    """The thread as the person saw it: their messages and the answers, not
-    the tool calls and results in between."""
+async def history(
+    checkpointer: Any,
+    thread_id: str,
+    cards: list[dict[str, Any]] | None = None,
+    live_approvals: set[str] | None = None,
+) -> list[dict[str, Any]]:
     saved = await checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
     messages = saved.checkpoint["channel_values"].get("messages", []) if saved else []
-    out = []
+    return history_items(messages, cards or [], live_approvals or set())
+
+
+def history_items(
+    messages: list[Any], cards: list[dict[str, Any]], live_approvals: set[str]
+) -> list[dict[str, Any]]:
+    """The thread as the person saw it: their messages, the answers and the
+    cards each answer showed, not the tool calls and results in between."""
+    turns: list[list[dict[str, Any]]] = [[]]
     for m in messages:
         text = text_of(m).strip()
-        if isinstance(m, HumanMessage) and text:
-            out.append({"role": "user", "text": text})
+        if isinstance(m, HumanMessage):
+            turns.append([{"role": "user", "text": text}] if text else [])
         elif isinstance(m, AIMessage) and text:
-            out.append({"role": "assistant", "text": text})
-    return out
+            turns[-1].append({"role": "assistant", "text": text, "cards": []})
+    for card in cards:
+        after = card.get("after", 0)
+        if not 0 <= after < len(turns):
+            continue
+        answers = [i for i in turns[after] if i["role"] == "assistant"]
+        if not answers:
+            answers = [{"role": "assistant", "text": "", "cards": []}]
+            turns[after].append(answers[0])
+        answers[-1]["cards"].append(_shown(card, live_approvals))
+    return [item for turn in turns for item in turn]
+
+
+def _shown(card: dict[str, Any], live_approvals: set[str]) -> dict[str, Any]:
+    event = dict(card["event"])
+    approval_id = event.get("approval_id")
+    if approval_id:
+        if card.get("decided"):
+            event["decided"] = card["decided"]
+        elif approval_id not in live_approvals:
+            event["decided"] = "expired"
+    return event
+
+
+async def keep_cards(
+    db: Any, event_log: Any, *, user_id: uuid.UUID, thread_id: str, key: str, after: int
+) -> None:
+    """Keeps the turn's draft, item and approval cards with the thread; text
+    is already in the thread's messages."""
+    cards = []
+    for event in await event_log.read_after(key, 0):
+        if event.type == "block" and event.block.get("kind") != "text":
+            cards.append({"after": after, "event": {"type": "block", "block": event.block}})
+        elif event.type == "approval.required":
+            cards.append(
+                {
+                    "after": after,
+                    "event": {
+                        "type": event.type,
+                        "approval_id": event.approval_id,
+                        "block": event.block,
+                    },
+                }
+            )
+    await conversations_repository.add_cards(db, user_id=user_id, thread_id=thread_id, cards=cards)
+
+
+async def _keep_cards_safely(
+    state: Any, user_id: uuid.UUID, thread_id: str, key: str, after: int
+) -> None:
+    try:
+        async with async_session_factory() as db:
+            await keep_cards(
+                db, state.event_log, user_id=user_id, thread_id=thread_id, key=key, after=after
+            )
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001 - losing a card must not fail the turn
+        logger.warning("turn.cards_failed", extra={"extra_fields": exception_fields(exc)})

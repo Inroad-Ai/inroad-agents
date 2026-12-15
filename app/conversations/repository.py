@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -107,3 +108,46 @@ async def delete_idle(db: AsyncSession, cutoff: datetime, limit: int = 500) -> l
         .returning(Conversation.thread_id)
     )
     return list(rows)
+
+
+async def cards_for(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str
+) -> list[dict[str, Any]]:
+    cards = await db.scalar(
+        select(Conversation.cards).where(
+            Conversation.user_id == user_id, Conversation.thread_id == thread_id
+        )
+    )
+    return list(cards or [])
+
+
+async def add_cards(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str, cards: list[dict[str, Any]]
+) -> None:
+    if not cards:
+        return
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.user_id == user_id, Conversation.thread_id == thread_id)
+        .values(cards=Conversation.cards + cards)
+    )
+
+
+async def decide_card(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str, approval_id: str, decision: str
+) -> int | None:
+    """Records the outcome on the thread's approval card; returns its turn, or
+    None when the thread holds no such card."""
+    cards = await cards_for(db, user_id=user_id, thread_id=thread_id)
+    turn = None
+    for card in cards:
+        if card["event"].get("approval_id") == approval_id:
+            card["decided"] = decision
+            turn = card["after"]
+    if turn is not None:
+        await db.execute(
+            update(Conversation)
+            .where(Conversation.user_id == user_id, Conversation.thread_id == thread_id)
+            .values(cards=cards)
+        )
+    return turn

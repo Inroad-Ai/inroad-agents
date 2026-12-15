@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.conversations import repository, service
+from app.conversations import approvals, repository, service
 from app.conversations.locks import thread_lock
 from app.conversations.schemas import History, MessageIn, ResumeIn, ThreadList, ThreadOut
 from app.core.checkpointer import delete_threads
@@ -54,7 +54,10 @@ async def open_thread(
 ) -> History:
     if not await repository.owned(db, user_id=user_id, thread_id=thread_id):
         raise HTTPException(status_code=404, detail="Thread not found")
-    items = await service.history(request.app.state.checkpointer, thread_id)
+    cards = await repository.cards_for(db, user_id=user_id, thread_id=thread_id)
+    asked = [c["event"]["approval_id"] for c in cards if c["event"].get("approval_id")]
+    live = await approvals.pending(request.app.state.redis, asked) if asked else set()
+    items = await service.history(request.app.state.checkpointer, thread_id, cards, live)
     return History.model_validate({"items": items})
 
 

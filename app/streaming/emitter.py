@@ -56,6 +56,10 @@ class Emitter:
         self._timeout = emit_timeout_s
         self._broken = False
 
+    @property
+    def stream_key(self) -> str:
+        return self._stream_key
+
     async def emit(self, event: Event) -> None:
         # After one failure this emitter stops trying: an unreachable Redis
         # would otherwise cost every later event a full timeout.

@@ -36,3 +36,8 @@ async def take(redis: Redis, *, user_id: uuid.UUID, approval_id: str) -> dict[st
     if not await redis.delete(_key(approval_id)):
         return None
     return data
+
+
+async def pending(redis: Redis, approval_ids: list[str]) -> set[str]:
+    """Which of these approvals can still be answered."""
+    return {a for a in approval_ids if await redis.exists(_key(a))}
