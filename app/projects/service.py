@@ -135,7 +135,8 @@ async def _find(
         project.status = "waiting"
         await db.commit()
         return "stop"
-    _goto(project, "research", f"Found {len(found)} companies. Researching them.")
+    found_text = "1 company" if len(found) == 1 else f"{len(found)} companies"
+    _goto(project, "research", f"Found {found_text}. Researching them.")
     await db.commit()
     return "next"
 
