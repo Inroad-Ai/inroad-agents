@@ -19,10 +19,12 @@ class _Arq:
     def __init__(self) -> None:
         self.jobs: list[tuple[Any, ...]] = []
         self.job_ids: list[str | None] = []
+        self.defers: list[Any] = []
 
     async def enqueue_job(self, name: str, *args: Any, **kwargs: Any) -> None:
         self.jobs.append((name, *args))
         self.job_ids.append(kwargs.get("_job_id"))
+        self.defers.append(kwargs.get("_defer_by"))
 
 
 class _Api(FakeApi):
@@ -116,6 +118,22 @@ async def test_the_route_queues_one_review_per_person_per_day(api_client):
     assert response.status_code == 202
     assert arq.jobs == [("daily_review_job", user, "c")]
     assert arq.job_ids[0] == f"review:{user}:{datetime.now(UTC).date().isoformat()}"
+    assert arq.defers == [None]  # no delay asked: it starts now
+
+
+async def test_the_route_can_start_a_review_later_to_spread_the_load(api_client):
+    from datetime import timedelta
+
+    from app.main import app
+
+    arq = _Arq()
+    app.state.arq = arq
+    user = str(uuid.uuid4())
+    body = {"user_id": user, "capability": "c", "delay_seconds": 900}
+    assert (await api_client.post("/v1/reviews", json=body)).status_code == 202
+    assert arq.defers == [timedelta(seconds=900)]
+    too_long = {**body, "delay_seconds": 86400}
+    assert (await api_client.post("/v1/reviews", json=too_long)).status_code == 422
 
 
 async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_thread(
