@@ -37,6 +37,15 @@ class ToolStarted(_Event):
     args_summary: str
 
 
+class ToolProgress(_Event):
+    """A step inside a long tool call, e.g. "Reading their team page"."""
+
+    type: Literal["tool.progress"] = "tool.progress"
+    tool: str
+    label: str
+    detail: str
+
+
 class ToolCompleted(_Event):
     type: Literal["tool.completed"] = "tool.completed"
     tool: str
@@ -141,6 +150,7 @@ Event = Annotated[
     TurnStarted
     | MessageDelta
     | ToolStarted
+    | ToolProgress
     | ToolCompleted
     | ToolFailed
     | WorkflowStarted

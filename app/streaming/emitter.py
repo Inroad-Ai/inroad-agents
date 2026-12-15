@@ -9,6 +9,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from redis.exceptions import RedisError
 
@@ -20,6 +21,7 @@ from app.streaming.events import (
     MissionStarted,
     ToolCompleted,
     ToolFailed,
+    ToolProgress,
     ToolStarted,
 )
 from app.streaming.log import EventLog
@@ -28,9 +30,15 @@ logger = logging.getLogger(__name__)
 
 
 class _Outcome:
-    def __init__(self) -> None:
+    def __init__(self, report: Any = None) -> None:
         self.summary = ""
         self.sources = 0
+        self._report = report
+
+    async def update(self, detail: str) -> None:
+        """A step of a long tool call, shown live under its label."""
+        if self._report is not None:
+            await self._report(detail)
 
     def done(self, summary: str, sources: int = 0) -> None:
         self.summary = summary
@@ -65,7 +73,11 @@ class Emitter:
     @asynccontextmanager
     async def tool(self, name: str, label: str, args_summary: str) -> AsyncIterator[_Outcome]:
         await self.emit(ToolStarted(tool=name, label=label, args_summary=args_summary))
-        started, outcome = time.perf_counter(), _Outcome()
+
+        async def report(detail: str) -> None:
+            await self.emit(ToolProgress(tool=name, label=label, detail=detail[:200]))
+
+        started, outcome = time.perf_counter(), _Outcome(report)
         try:
             yield outcome
         except Exception:

@@ -82,3 +82,23 @@ async def test_unresponsive_redis_costs_one_short_timeout(caplog):
     assert time.perf_counter() - started < 0.5
     assert hanging.calls == 1
     assert len([r for r in caplog.records if r.getMessage() == "streaming.emit_failed"]) == 1
+
+
+async def test_a_long_tool_reports_progress_between_start_and_end(log):
+    emitter = Emitter(log, "turn:progress")
+    async with emitter.tool("research_company", "Researching a company", "acme.com") as tool:
+        await tool.update("Reading their site")
+        await tool.update("Found 3 people")
+        tool.done("Research ready")
+
+    events = await log.read_after("turn:progress", 0)
+    assert [e.type for e in events] == [
+        "tool.started",
+        "tool.progress",
+        "tool.progress",
+        "tool.completed",
+    ]
+    assert [e.detail for e in events if e.type == "tool.progress"] == [
+        "Reading their site",
+        "Found 3 people",
+    ]
