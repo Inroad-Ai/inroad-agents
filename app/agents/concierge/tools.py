@@ -36,6 +36,8 @@ class TurnDeps:
     tools: Tools
     pack: ContextPack
     emitter: Emitter
+    # The goal the person is looking at in the app; the default for goal-scoped tools.
+    focus_goal_id: str | None = None
 
 
 def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -254,9 +256,12 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         )
 
     def goal_for(goal_id: str | None) -> str | None:
-        """The goal named, else the person's most important active goal."""
+        """The goal named, else the one the person is looking at, else their most
+        important active goal."""
         if goal_id and d.pack.goal(goal_id):
             return goal_id
+        if d.focus_goal_id and d.pack.goal(d.focus_goal_id):
+            return d.focus_goal_id
         active = d.pack.active_goals()
         return str(active[0]["id"]) if active else None
 

@@ -61,13 +61,23 @@ def stream_key(thread_id: str, turn_id: str) -> str:
 
 
 def _system_prompt(
-    pack: builder.ContextPack, episodes: list[str], earlier: list[str] | None = None
+    pack: builder.ContextPack,
+    episodes: list[str],
+    earlier: list[str] | None = None,
+    focus_goal_id: str | None = None,
 ) -> str:
+    viewing = pack.goal(focus_goal_id) if focus_goal_id else None
+    focus = (
+        f"{viewing.get('title')} (id {viewing['id']}, {viewing.get('journey')})"
+        if viewing
+        else "no goal in particular"
+    )
     goals = [
         {k: g.get(k) for k in ("id", "journey", "title", "status", "priority")} for g in pack.goals
     ]
     return load_prompt(
         "concierge",
+        focus=focus,
         goals=json.dumps(goals) or "none yet",
         profile=json.dumps(pack.profile) or "none yet",
         facts=json.dumps([{k: f[k] for k in ("section", "key", "value")} for f in pack.facts])
@@ -87,6 +97,7 @@ async def run_turn(
     turn_id: str,
     text: str,
     capability: str | None = None,
+    goal_id: uuid.UUID | None = None,
 ) -> None:
     emitter = Emitter(state.event_log, stream_key(thread_id, turn_id))
     await emitter.emit(TurnStarted(turn_id=turn_id))
@@ -94,7 +105,9 @@ async def run_turn(
         if not free:
             await emitter.emit(ErrorEvent(code="thread_busy"))
             return
-        messages = await _run_turn(state, emitter, user_id, thread_id, text, capability)
+        messages = await _run_turn(
+            state, emitter, user_id, thread_id, text, capability, str(goal_id) if goal_id else None
+        )
     if messages:
         await _remember_thread(user_id, thread_id, capability, messages)
 
@@ -106,6 +119,7 @@ async def _run_turn(
     thread_id: str,
     text: str,
     capability: str | None,
+    focus_goal_id: str | None = None,
 ) -> list[Any] | None:
     """The turn's messages when it completed, else None."""
     connectors = build_connectors(capability)
@@ -127,13 +141,14 @@ async def _run_turn(
                 tools=connectors,
                 pack=pack,
                 emitter=emitter,
+                focus_goal_id=focus_goal_id,
             )
             graph = build_graph(
                 build_chat_model(choice),
                 build_tools(deps),
                 state.checkpointer,
                 emitter,
-                _system_prompt(pack, episodes, earlier),
+                _system_prompt(pack, episodes, earlier, focus_goal_id),
             )
             final = await graph.ainvoke(
                 {"messages": [HumanMessage(text)]},

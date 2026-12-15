@@ -159,3 +159,46 @@ async def test_a_written_message_is_shown_and_kept_only_after_approval(
     )
     assert tools.api.saved_drafts == [{"person": PERSON, "subject": "WAIVS and impact tech"}]
     assert "Review" in note and "sent" in note
+
+
+async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(
+    db_session, redis, log, monkeypatch
+):
+    """A message written while looking at the job search must not pitch the
+    founder goal's product, even though the founder goal ranks first."""
+    seen: dict[str, Any] = {}
+
+    async def write(choice, *, sender, **kwargs):
+        seen["goal"] = sender["goal"]["title"]
+        return Message(subject="s", body="b")
+
+    async def resolve(*args, **kwargs):
+        return object()
+
+    monkeypatch.setattr(concierge_tools.message_writer, "write", write)
+    monkeypatch.setattr(concierge_tools, "resolve", resolve)
+    tools = _Tools()
+    tools.api.research_reads = 2
+    deps = _deps(db_session, redis, log, "turn:f1", tools)
+    job = {
+        "id": str(uuid.uuid4()),
+        "journey": "job_seeker",
+        "title": "Software Engineer",
+        "status": "active",
+    }
+    deps.pack.goals.append(job)
+    deps.focus_goal_id = job["id"]
+    writer = next(t for t in build_tools(deps) if t.name == "write_message")
+
+    await writer.ainvoke({"domain": "4impact.vc", "person_id": PERSON})
+
+    assert seen["goal"] == "Software Engineer"
+
+
+def test_the_prompt_names_the_goal_the_person_is_viewing():
+    from app.conversations.service import _system_prompt
+
+    goal = {"id": "g-1", "journey": "job_seeker", "title": "Software Engineer", "status": "active"}
+    pack = ContextPack(user_id=uuid.uuid4(), profile={}, goals=[goal], saved_domains=frozenset())
+    text = _system_prompt(pack, [], None, focus_goal_id="g-1")
+    assert "looking at: Software Engineer" in text
