@@ -98,8 +98,16 @@ async def test_job_seeker_plan_finds_judges_and_saves(db_session, log):
     assert "saved.example" not in saved  # already saved by the person
     assert all(m["fit_reasons"] for m in api.saved)
     assert results["m4"].summary.endswith("saved to your goal")
-    events = [e.type for e in await log.read_after(f"plan:{row.id}", 0)]
+    streamed = await log.read_after(f"plan:{row.id}", 0)
+    events = [e.type for e in streamed]
     assert events.count("mission.started") == events.count("mission.completed") == 4
+    # The same ids as the plan shown up front, so the UI can match them.
+    assert {e.mission_id for e in streamed if e.type == "mission.started"} == {
+        "m1",
+        "m2",
+        "m3",
+        "m4",
+    }
     missions = (
         await db_session.execute(Mission.__table__.select().where(Mission.plan_id == row.id))
     ).all()

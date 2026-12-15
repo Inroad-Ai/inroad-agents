@@ -48,9 +48,8 @@ async def run_plan(
         agent = CATALOG[mission.agent]
         brief = agent.brief_model.model_validate(mission.brief)
         inputs = [item for dep in mission.after for item in results[dep].items if dep in results]
-        mission_row = row_ids[mission.id]
         try:
-            async with emitter.mission(str(mission_row), agent.name, agent.label) as progress:
+            async with emitter.mission(mission.id, agent.name, agent.label) as progress:
                 result = await agent.run(ctx, brief, inputs)
                 progress.done(result.summary, result.sources)
             results[mission.id] = result
