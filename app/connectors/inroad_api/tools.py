@@ -200,6 +200,13 @@ class InroadApi:
         )
         return list(body.get("items", []))
 
+    async def founder_brief_input(self, user_id: uuid.UUID, goal_id: Any) -> dict[str, Any]:
+        """The product, customer types and latest customer search, with proof quotes."""
+        result: dict[str, Any] = await self._json(
+            "GET", f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/brief-input", scope=READ
+        )
+        return result
+
     async def tailor_input(
         self, user_id: uuid.UUID, goal_id: Any, company_id: Any, role: str | None
     ) -> dict[str, Any]:
