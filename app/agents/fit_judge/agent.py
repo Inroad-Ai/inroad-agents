@@ -33,7 +33,10 @@ def _words(text: str | None) -> set[str]:
 def home_country(location: str | None) -> str | None:
     """'Berlin, DE' -> 'DE': the profile keeps the country code last."""
     last = (location or "").rsplit(",", 1)[-1].strip()
-    return last if re.fullmatch(r"[A-Z]{2}", last) else None
+    if not re.fullmatch(r"[A-Z]{2}", last):
+        return None
+    # People write UK; postings carry the ISO code GB.
+    return "GB" if last == "UK" else last
 
 
 def place_fits(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:

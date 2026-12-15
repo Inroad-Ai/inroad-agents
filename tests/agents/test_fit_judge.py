@@ -69,3 +69,11 @@ def test_seniority_follows_inroad_apis_rule(title, years, fits):
     profile = {"location": "Berlin, DE", "work_preference": ["onsite"], "experience_years": years}
     brief = Brief(target_roles=["Data Scientist", "Data Science"])
     assert (score(role, brief, profile)[0] > 0) is fits
+
+
+def test_a_uk_location_is_great_britain_as_postings_say():
+    from app.agents.fit_judge.agent import home_country
+
+    assert home_country("London, UK") == "GB"
+    profile = {"location": "London, UK", "work_preference": ["onsite"]}
+    assert score(_role("GB", "onsite"), BRIEF, profile)[0] > 0
