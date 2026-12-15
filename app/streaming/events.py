@@ -113,10 +113,23 @@ class TurnCompleted(_Event):
     usage: dict[str, Any]
 
 
+class PlanReady(_Event):
+    """The plan before it runs: who wrote it and each mission, with the
+    missions whose results it works from (`after`)."""
+
+    type: Literal["plan.ready"] = "plan.ready"
+    plan_id: str
+    planned_by: str
+    rationale: str
+    missions: list[dict[str, Any]]
+
+
 class PlanFinished(_Event):
     type: Literal["plan.finished"] = "plan.finished"
     plan_id: str
     status: str
+    # What the plan actually did, in a sentence.
+    summary: str = ""
 
 
 class ErrorEvent(_Event):
@@ -138,6 +151,7 @@ Event = Annotated[
     | ApprovalRequired
     | MemoryProposed
     | TurnCompleted
+    | PlanReady
     | PlanFinished
     | ErrorEvent,
     Field(discriminator="type"),

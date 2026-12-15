@@ -347,3 +347,38 @@ async def test_the_planner_reads_what_the_person_asked_for_this_time(monkeypatch
     )
 
     assert by == "fake:m" and "10 more companies like Ledgerline" in seen[0]
+
+
+def test_the_plan_is_shown_before_it_runs_with_who_feeds_whom():
+    from app.runs.service import plan_ready
+
+    goal = {"id": "g", "journey": "job_seeker", "title": "Backend job", "intent": {}}
+    plan = validate_plan(default_plan(goal, {"target_roles": ["Backend Engineer"]}))
+    event = plan_ready("p-1", plan, "gemini:gemini-3.5-flash")
+
+    assert event.type == "plan.ready" and event.planned_by == "gemini:gemini-3.5-flash"
+    first, judge = event.missions[0], event.missions[2]
+    assert first["label"] == "Finding open roles in our job index"
+    assert "Backend Engineer" in first["brief"]
+    assert judge["agent"] == "fit_judge" and judge["after"] == ["m1", "m2"]
+
+
+@pytest.mark.parametrize(
+    ("items", "says"),
+    [
+        ({"m1": 6, "m3": 3, "m4": 3}, "Saved 3 companies to your goal"),
+        ({"m1": 6, "m3": 0, "m4": 0}, "Found 6, but none fit your goal"),
+        ({"m1": 0, "m3": 0, "m4": 0}, "Nothing in our data matched"),
+    ],
+)
+def test_the_plan_ends_by_saying_what_it_actually_did(items, says):
+    from app.catalog.base import MissionResult
+    from app.runs.service import outcome_line
+
+    goal = {"id": "g", "journey": "job_seeker", "title": "Backend job", "intent": {}}
+    plan = validate_plan(default_plan(goal, {"target_roles": ["Backend Engineer"]}))
+    results = {
+        m: MissionResult(items=[{"domain": f"{m}{i}.example"} for i in range(n)], summary="")
+        for m, n in items.items()
+    }
+    assert says in outcome_line(plan, results)

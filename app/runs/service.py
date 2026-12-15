@@ -11,6 +11,7 @@ from arq.connections import ArqRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.base import MissionContext, MissionResult
+from app.catalog.registry import CATALOG
 from app.context import builder
 from app.core.deps import build_tools
 from app.core.logging import exception_fields
@@ -19,7 +20,7 @@ from app.memory import repository as memory_repository
 from app.planner.planner import make_plan
 from app.runs import repository
 from app.streaming.emitter import Emitter
-from app.streaming.events import PlanFinished
+from app.streaming.events import PlanFinished, PlanReady
 from app.streaming.log import EventLog
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,55 @@ async def start(
         "run_plan_job", str(plan.id), str(user_id), capability, _job_id=f"plan:{plan.id}"
     )
     return plan.id
+
+
+def _brief_text(brief: dict[str, Any]) -> str:
+    parts = []
+    for key, value in brief.items():
+        if value in (None, "", [], False):
+            continue
+        shown = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+        parts.append(f"{key}: {shown}" if value is not True else key)
+    return " · ".join(parts)
+
+
+def plan_ready(plan_id: Any, plan: Any, planned_by: str) -> PlanReady:
+    """The plan as the person sees it before it runs."""
+    return PlanReady(
+        plan_id=str(plan_id),
+        planned_by=planned_by,
+        rationale=plan.rationale or "",
+        missions=[
+            {
+                "id": m.id,
+                "agent": m.agent,
+                "label": CATALOG[m.agent].label,
+                "brief": _brief_text(m.brief),
+                "after": list(m.after),
+            }
+            for m in plan.missions
+        ],
+    )
+
+
+def outcome_line(plan: Any, results: dict[str, MissionResult]) -> str:
+    """What the plan actually did, for the person: saved, found but unfit, or nothing."""
+    saved = sum(
+        len(results[m.id].items)
+        for m in plan.missions
+        if m.agent == "match_saver" and m.id in results
+    )
+    scouts = [m.id for m in plan.missions if m.agent.endswith("_scout")]
+    found = len({i.get("domain") for s in scouts if s in results for i in results[s].items})
+    if saved:
+        noun = "company" if saved == 1 else "companies"
+        return (
+            f"Saved {saved} {noun} to your goal. They are being researched "
+            "and will show in Companies and Today."
+        )
+    if found:
+        return f"Found {found}, but none fit your goal well enough to save."
+    return "Nothing in our data matched this search."
 
 
 def outcome_of(results: dict[str, MissionResult], saver_ids: set[str]) -> tuple[str, str | None]:
@@ -89,6 +139,7 @@ async def execute(
     tools = build_tools(capability)
     status: str = "failed"
     error_code: str | None = "plan_error"
+    outcome = "This work stopped with an error. Try again in a moment."
     try:
         pack = await builder.build(db, tools.api, user_id)
         goal = pack.goal(goal_id)
@@ -100,6 +151,7 @@ async def execute(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
         )
         await db.commit()
+        await emitter.emit(plan_ready(plan_id, plan, planner))
         ctx = MissionContext(
             user_id=user_id,
             goal=goal,
@@ -114,6 +166,7 @@ async def execute(
         status, error_code = outcome_of(
             results, {m.id for m in plan.missions if m.agent == "match_saver"}
         )
+        outcome = outcome_line(plan, results)
         summaries = {k: r.summary for k, r in results.items()}
         await memory_repository.add_episode(
             db,
@@ -143,7 +196,10 @@ async def execute(
                 lambda: tools.api.finish_run(run_id, user_id, status, error_code),
             )
         await _quietly(
-            "emit", lambda: emitter.emit(PlanFinished(plan_id=str(plan_id), status=status))
+            "emit",
+            lambda: emitter.emit(
+                PlanFinished(plan_id=str(plan_id), status=status, summary=outcome)
+            ),
         )
         await _quietly("close", tools.aclose)
     return status
