@@ -86,7 +86,15 @@ def _clip(result: dict[str, Any], limit: int = 6000) -> str:
 
 RESEARCH_WAIT_SECONDS = 180
 RESEARCH_POLL_SECONDS = 3.0
-_STEP_NAMES = {"news": "News", "people": "People", "homepage": "Website", "hiring": "Open roles"}
+_STEP_NAMES = {
+    "news": "News",
+    "people": "People",
+    "homepage": "Website",
+    "hiring": "Open roles",
+    "site": "Pages on their site",
+    "jobs": "Open roles",
+    "facts": "Facts",
+}
 
 
 def _research_line(event: dict[str, Any]) -> str | None:
@@ -266,7 +274,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             if not brief.get("researched"):
                 await d.tools.api.start_company_research(d.user_id, gid, domain)
                 await tool.update("Starting research")
-                seen = 0
+                seen, shown = 0, set()
                 loop = asyncio.get_running_loop()
                 deadline = loop.time() + RESEARCH_WAIT_SECONDS
                 while loop.time() < deadline:
@@ -274,7 +282,9 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                     events = progress.get("events", [])
                     for event in events[seen:]:
                         line = _research_line(event)
-                        if line:
+                        # The log repeats some steps; each line is shown once.
+                        if line and line not in shown:
+                            shown.add(line)
                             await tool.update(line)
                     seen = len(events)
                     if progress.get("status") in ("complete", "failed"):

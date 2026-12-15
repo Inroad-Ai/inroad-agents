@@ -112,6 +112,7 @@ async def test_researching_a_company_streams_its_steps_and_returns_what_was_foun
     events = await log.read_after("turn:r1", 0)
     progress = [e.detail for e in events if e.type == "tool.progress"]
     assert "Reading their website" in progress and "People: 3 found" in progress
+    assert len(progress) == len(set(progress))  # repeated events show once
     assert events[-1].type == "tool.completed"
     assert "Eva Example" in out and "Leads early-stage deals" in out
 
