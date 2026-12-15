@@ -5,6 +5,7 @@ approves before it is kept, and nothing is ever sent from here."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -35,4 +36,12 @@ async def write(
         angle=angle[:500] or "none given",
     )
     answer = await structured(choice, Message).ainvoke(prompt.text)
-    return Message.model_validate(answer)
+    return clean(Message.model_validate(answer))
+
+
+_CITATION = re.compile(r"\s*\[(?:source:\s*)?https?://[^\]\s]+\]", re.IGNORECASE)
+
+
+def clean(message: Message) -> Message:
+    """Sources are for the sender; a bracketed link the model left goes."""
+    return message.model_copy(update={"body": _CITATION.sub("", message.body).strip()})

@@ -363,16 +363,20 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 }
             )
         )
-        return await ask_approval(
-            "save_draft",
-            {
-                "goal_id": gid,
-                "person_id": person_id,
-                "subject": message.subject,
-                "body": message.body,
-            },
-            f"Keep this message to {person['name']} in Review",
-            "It waits in Review for you to read and send. Nothing is sent from here.",
+        return (
+            await ask_approval(
+                "save_draft",
+                {
+                    "goal_id": gid,
+                    "person_id": person_id,
+                    "subject": message.subject,
+                    "body": message.body,
+                },
+                f"Keep this message to {person['name']} in Review",
+                "It waits in Review for you to read and send. Nothing is sent from here.",
+            )
+            + " It is shown in the chat but NOT kept yet: say it goes to Review"
+            " once they approve the card."
         )
 
     return [
