@@ -13,7 +13,7 @@ Someone told Inroad about themselves and what they want. Say which path fits.
 - What they want decides it. When they did not say what they want, decide from who they are: someone who runs a product or business is founder; someone working in or seeking a role is job_seeker.
 - If the text says a job or a role, it is job_seeker even when a startup is named. If it says their own product or business and who should buy it, it is founder.
 - `clear` is false when nothing below says who they are or what they want (gibberish, a single meaningless word, a greeting). Then `journey` does not matter.
-- `reason` is one plain sentence (under 25 words) saying what in their words points to this path. No buzzwords.
+- `reason` is one plain sentence (under 25 words) saying what in their words points to this path. It is shown to them, so write to them as "you" ("You want ..."), never "they". No buzzwords.
 
 ## What they want
 
