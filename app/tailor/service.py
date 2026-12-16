@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 
 from app.agents.resume_tailor import agent as resume_tailor
 from app.core.logging import exception_fields
+from app.core.steps import StepLog, counted
 
 logger = logging.getLogger(__name__)
 
@@ -53,18 +54,46 @@ async def run(
     company_id: uuid.UUID,
     role: str | None,
 ) -> None:
+    async def show(steps: list[dict[str, Any]]) -> None:
+        await _set(redis, job_id, user_id, status="running", steps=steps)
+
+    log = StepLog(show)
     try:
-        data = await api.tailor_input(user_id, goal_id, company_id, role)
-        # Grounded here too, so nothing reaches the person that is not on the resume.
-        found = resume_tailor.ground(await write(data), data)
+        async with log.step("Reading the role") as step:
+            data = await api.tailor_input(user_id, goal_id, company_id, role)
+            company = (data.get("company") or {}).get("name") or "the company"
+            listed = counted(len(data["role"].get("skills") or []), "skill")
+            step.detail = (
+                f"{data['role']['title'] or 'Their open role'} at {company}, {listed} listed"
+            )
+        async with log.step("Reading your resume") as step:
+            resume = data.get("resume") or {}
+            step.detail = (
+                f"{counted(len(resume.get('work_history') or []), 'role')}, "
+                f"{counted(len(resume.get('skills') or []), 'skill')}"
+            )
+        async with log.step("Matching each requirement to your experience") as step:
+            found = await write(data)
+            step.detail = counted(len(found.requirements), "requirement") + " checked"
+        async with log.step("Checking every edit against your resume") as step:
+            # Grounded here too, so nothing reaches the person that is not on the resume.
+            kept = resume_tailor.ground(found, data)
+            dropped = len(found.changes) - len(kept.changes)
+            step.detail = f"kept {len(kept.changes)} of {counted(len(found.changes), 'edit')}"
+            if dropped:
+                step.detail += (
+                    ": the other is not on your resume"
+                    if dropped == 1
+                    else f": {dropped} others are not on your resume"
+                )
         result = {
             "role": data["role"]["title"],
             "roles": data.get("roles", []),
             "url": data["role"].get("url"),
-            **found.model_dump(),
+            **kept.model_dump(),
         }
-        await _set(redis, job_id, user_id, status="done", result=result)
+        await _set(redis, job_id, user_id, status="done", result=result, steps=log.steps)
     except Exception as exc:  # noqa: BLE001 - the person sees a plain failure, not the cause
         logger.warning("tailor.failed", extra={"extra_fields": exception_fields(exc)})
         code = "no_resume" if getattr(exc, "status", None) == 409 else "tailor_failed"
-        await _set(redis, job_id, user_id, status="failed", error=code)
+        await _set(redis, job_id, user_id, status="failed", error=code, steps=log.steps)

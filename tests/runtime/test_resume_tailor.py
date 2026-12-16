@@ -82,3 +82,28 @@ async def test_the_job_keeps_its_result_for_that_person_only(redis):
         "Rebuilt the Postgres ingest pipeline."
     ]
     assert await service.read(redis, job_id=job, user_id=uuid.uuid4()) is None
+
+
+async def test_tailoring_shows_each_step_as_it_happens(redis):
+    user, job = uuid.uuid4(), uuid.uuid4().hex
+
+    async def write(data: dict[str, Any]) -> tailor.Tailoring:
+        return _tailoring()
+
+    await service.queued(redis, job_id=job, user_id=user)
+    await service.run(
+        redis,
+        _Api(),
+        write,
+        job_id=job,
+        user_id=user,
+        goal_id=uuid.uuid4(),
+        company_id=uuid.uuid4(),
+        role=None,
+    )
+
+    done = await service.read(redis, job_id=job, user_id=user)
+    steps = done["steps"]
+    assert [s["state"] for s in steps] == ["done"] * len(steps)
+    assert steps[0]["detail"] == "Platform Engineer at Acme, 2 skills listed"
+    assert steps[-1]["detail"] == "kept 1 of 2 edits: the other is not on your resume"

@@ -24,7 +24,7 @@ async def tailor_job(
 
     async def write(data: dict[str, Any]) -> Any:
         choice = await resolve(person, AgentRole.WRITER, tools.keys)
-        return await resume_tailor.tailor(choice, data)
+        return await resume_tailor.draft(choice, data)
 
     try:
         await service.run(

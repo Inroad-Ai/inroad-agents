@@ -52,7 +52,8 @@ def ground(found: Tailoring, data: dict[str, Any]) -> Tailoring:
     return found.model_copy(update={"changes": changes})
 
 
-async def tailor(choice: ModelChoice, data: dict[str, Any]) -> Tailoring:
+async def draft(choice: ModelChoice, data: dict[str, Any]) -> Tailoring:
+    """The model's tailoring before grounding, so the caller can say what was dropped."""
     prompt = load_prompt(
         "resume_tailor",
         role=json.dumps(data.get("role"))[:2000],
@@ -60,4 +61,8 @@ async def tailor(choice: ModelChoice, data: dict[str, Any]) -> Tailoring:
         resume=json.dumps(data.get("resume"))[:12000],
     )
     answer = await structured(choice, Tailoring).ainvoke(prompt.text)
-    return ground(Tailoring.model_validate(answer), data)
+    return Tailoring.model_validate(answer)
+
+
+async def tailor(choice: ModelChoice, data: dict[str, Any]) -> Tailoring:
+    return ground(await draft(choice, data), data)

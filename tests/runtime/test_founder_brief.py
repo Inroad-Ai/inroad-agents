@@ -146,3 +146,60 @@ async def test_a_brief_is_read_by_its_person_only_and_kept_as_the_goals_latest(r
     latest = await service.latest(redis, user_id=user, goal_id=goal)
     assert latest is not None and latest["result"]["market"]["segments"]
     assert await service.latest(redis, user_id=uuid.uuid4(), goal_id=goal) is None
+
+
+async def test_the_brief_shows_each_step_as_it_happens(redis):
+    from app.core.steps import StepLog
+
+    seen: list[list[dict[str, Any]]] = []
+
+    async def keep(steps: list[dict[str, Any]]) -> None:
+        seen.append([dict(s) for s in steps])
+
+    log = StepLog(keep)
+    await service.build(
+        _Api(INPUT), _Sourcing(), _write, user_id=uuid.uuid4(), goal_id=uuid.uuid4(), steps=log
+    )
+
+    final = seen[-1]
+    assert [s["state"] for s in final] == ["done"] * len(final)
+    labels = [s["label"] for s in final]
+    assert labels[0] == "Reading your latest customer search"
+    assert final[0]["detail"] == "2 customers, 1 competitor"
+    assert any("partners" in label for label in labels)
+    assert any(
+        s["state"] == "running" for snapshot in seen for s in snapshot
+    )  # shown while running
+
+    user, job = uuid.uuid4(), uuid.uuid4().hex
+    await service.queued(redis, job_id=job, user_id=user)
+    await service.run(
+        redis, _Api(INPUT), _Sourcing(), _write, job_id=job, user_id=user, goal_id=uuid.uuid4()
+    )
+    done = await service.read(redis, job_id=job, user_id=user)
+    assert done["steps"] and done["steps"][-1]["state"] == "done"
+
+
+async def test_a_step_that_breaks_shows_as_failed_and_the_brief_goes_on():
+    from app.core.steps import StepLog
+
+    class _Broken(_Sourcing):
+        async def funding_rounds(self, *, limit=100):
+            raise RuntimeError("down")
+
+    seen: list[list[dict[str, Any]]] = []
+
+    async def keep(steps):
+        seen.append([dict(s) for s in steps])
+
+    brief = await service.build(
+        _Api(INPUT),
+        _Broken(),
+        _write,
+        user_id=uuid.uuid4(),
+        goal_id=uuid.uuid4(),
+        steps=StepLog(keep),
+    )
+    funding = next(s for s in seen[-1] if "funding" in s["label"].lower())
+    assert funding["state"] == "failed"
+    assert brief["market"]["movement"] == []
