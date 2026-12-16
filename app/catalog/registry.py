@@ -1,0 +1,29 @@
+"""The fixed catalogue. The planner may only choose from these."""
+
+from __future__ import annotations
+
+from app.agents.company_scout.agent import AGENT as COMPANY_SCOUT
+from app.agents.customer_scout.agent import AGENT as CUSTOMER_SCOUT
+from app.agents.fit_judge.agent import AGENT as FIT_JUDGE
+from app.agents.founder_stages.agent import (
+    BUYER_PICKER,
+    CUSTOMER_SEARCH,
+    EMAIL_FINDER,
+    FOUNDER_SAVER,
+)
+from app.agents.match_saver.agent import AGENT as MATCH_SAVER
+from app.agents.role_scout.agent import AGENT as ROLE_SCOUT
+from app.catalog.base import SubAgent
+
+# Founder pipeline stages: only a handed-off founder run plans them, never the model.
+HANDOFF_ONLY = (CUSTOMER_SEARCH, BUYER_PICKER, EMAIL_FINDER, FOUNDER_SAVER)
+CATALOG: dict[str, SubAgent] = {
+    a.name: a
+    for a in (ROLE_SCOUT, COMPANY_SCOUT, CUSTOMER_SCOUT, FIT_JUDGE, MATCH_SAVER, *HANDOFF_ONLY)
+}
+
+
+def describe() -> str:
+    return "\n".join(
+        f"- {a.name}: {a.description}" for a in CATALOG.values() if a not in HANDOFF_ONLY
+    )

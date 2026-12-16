@@ -1,0 +1,20 @@
+[
+  {"name": "backend_payments_london", "goal": {"journey": "job_seeker", "title": "Backend job in fintech",
+   "intent": {"target_roles": ["Backend Engineer", "Platform Engineer"], "skills": ["Python", "Payments"], "work_preference": ["remote"]}},
+   "expect": {"agents": ["role_scout", "company_scout", "fit_judge", "match_saver"], "terms_include": ["Backend Engineer"], "remote": true}},
+  {"name": "frontend_karachi", "goal": {"journey": "job_seeker", "title": "Frontend role",
+   "intent": {"target_roles": ["Frontend Engineer"], "skills": ["React"]}},
+   "expect": {"agents": ["role_scout", "company_scout", "fit_judge", "match_saver"], "terms_include": ["Frontend Engineer"], "remote": false}},
+  {"name": "data_scientist_no_skills", "goal": {"journey": "job_seeker", "title": "Data scientist", "intent": {"target_roles": ["Data Scientist"]}},
+   "expect": {"agents": ["role_scout", "company_scout", "fit_judge", "match_saver"], "terms_include": ["Data Scientist"], "remote": false}},
+  {"name": "clinic_software_founder", "goal": {"journey": "founder", "title": "Customers for clinic booking software",
+   "intent": {"customer_types": ["dental clinics", "physiotherapy clinics"], "product": {"name": "Bookly"}}},
+   "expect": {"agents": ["customer_scout", "fit_judge", "match_saver"], "terms_include": ["dental clinics"]}},
+  {"name": "devtools_founder", "goal": {"journey": "founder", "title": "Customers for API monitoring",
+   "intent": {"customer_types": ["fintech startups", "SaaS companies"]}},
+   "expect": {"agents": ["customer_scout", "fit_judge", "match_saver"], "terms_include": ["fintech startups"]}},
+  {"name": "founder_without_types", "goal": {"journey": "founder", "title": "Find buyers for my HR tool", "intent": {}},
+   "expect": {"agents": ["customer_scout", "fit_judge", "match_saver"], "terms_include": ["Find buyers for my HR tool"]}},
+  {"name": "cofounder_search", "goal": {"journey": "cofounder", "title": "Find a technical co-founder in climate", "intent": {}},
+   "expect": {"agents": ["company_scout", "fit_judge", "match_saver"], "terms_include": ["Find a technical co-founder in climate"]}}
+]
