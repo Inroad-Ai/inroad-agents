@@ -1,0 +1,11 @@
+# Changes to the malware defences, CI and install/start hooks need an owner's review.
+# Some paths below may not exist yet. They are listed so that adding them later also needs review.
+/.github/ @Abdul-Moiz31 @abdullahkazmii
+/scripts/malware-scan.sh @Abdul-Moiz31 @abdullahkazmii
+/scripts/detect-malware.py @Abdul-Moiz31 @abdullahkazmii
+/.vscode/ @Abdul-Moiz31 @abdullahkazmii
+/pyproject.toml @Abdul-Moiz31 @abdullahkazmii
+
+# The agents service.
+/app/ @abdullahkazmii @Abdul-Moiz31
+/alembic/ @abdullahkazmii @Abdul-Moiz31
