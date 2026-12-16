@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, Field
 
+from app.core.security.capability import Capability
 from app.core.security.dependencies import caller_for
 from app.core.security.service_auth import ServiceScope
 from app.tailor import service
@@ -35,7 +36,7 @@ async def start(body: TailorCreate, request: Request) -> dict[str, str]:
         str(body.goal_id),
         str(body.company_id),
         body.role,
-        body.capability,
+        Capability.wrap(body.capability),
         _job_id=f"tailor:{job_id}",
     )
     return {"job_id": job_id, "status": "running"}

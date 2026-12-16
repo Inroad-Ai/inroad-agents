@@ -15,6 +15,7 @@ from app.catalog.registry import CATALOG
 from app.context import builder
 from app.core.deps import build_tools
 from app.core.logging import exception_fields
+from app.core.security.capability import Capability
 from app.executor.runner import run_plan
 from app.memory import repository as memory_repository
 from app.planner.planner import make_plan
@@ -50,7 +51,11 @@ async def start(
     )
     await db.commit()
     await arq.enqueue_job(
-        "run_plan_job", str(plan.id), str(user_id), capability, _job_id=f"plan:{plan.id}"
+        "run_plan_job",
+        str(plan.id),
+        str(user_id),
+        Capability.wrap(capability),
+        _job_id=f"plan:{plan.id}",
     )
     return plan.id
 

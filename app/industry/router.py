@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, Field
 
+from app.core.security.capability import Capability
 from app.core.security.dependencies import caller_for
 from app.core.security.service_auth import ServiceScope
 from app.industry import service
@@ -31,7 +32,7 @@ async def start(body: ExploreCreate, request: Request) -> dict[str, str]:
         job_id,
         str(body.user_id),
         body.industry.strip(),
-        body.capability,
+        Capability.wrap(body.capability),
         _job_id=f"industry:{job_id}",
     )
     return {"job_id": job_id, "status": "running"}

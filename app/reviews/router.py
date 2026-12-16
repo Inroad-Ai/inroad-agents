@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 
+from app.core.security.capability import Capability
 from app.core.security.dependencies import caller_for
 from app.core.security.service_auth import ServiceScope
 
@@ -30,7 +31,7 @@ async def create_review(body: ReviewCreate, request: Request) -> dict[str, str]:
     await request.app.state.arq.enqueue_job(
         "daily_review_job",
         str(body.user_id),
-        body.capability,
+        Capability.wrap(body.capability),
         _job_id=job_id,
         _defer_by=timedelta(seconds=body.delay_seconds) if body.delay_seconds else None,
     )
