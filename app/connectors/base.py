@@ -1,0 +1,122 @@
+"""A connector is a signed client to one service plus the tools it exposes.
+Every call is signed for the callee's audience and the call's scope, never
+follows a redirect, and is retried only on overload (429) or gateway errors."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import httpx
+from tenacity import (
+    AsyncRetrying,
+    RetryError,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
+
+from app.core.security.service_tokens import TokenProvider
+
+# A gateway error or a read timeout can arrive after the callee acted, so only
+# idempotent calls retry on them. 429, 503 and a failed connect mean the
+# request was never processed, so every call may retry on those.
+RETRY_STATUSES = frozenset({429, 502, 503, 504})
+NOT_PROCESSED_STATUSES = frozenset({429, 503})
+IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
+MAX_ATTEMPTS = 3
+
+
+class ConnectorUnavailable(RuntimeError):
+    """The service could not be reached or kept failing. Never carries the
+    upstream body, which can echo user data or internals; only its status."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class _Retryable(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    # Shown live in Ask Inroad and run progress, e.g. "Searching our company data".
+    label: str
+    access: Literal["read", "write", "approval"]
+    cost_unit: Literal["none", "model", "sourcing", "enrichment"]
+    needs_connection: str | None = None
+
+
+def _check_path(path: str) -> None:
+    """An absolute or protocol-relative URL would replace base_url and send our
+    signed token to another host; paths may be built from model output."""
+    if not path.startswith("/") or path.startswith("//") or "/../" in f"{path}/":
+        raise ValueError("path must be a relative service path starting with a single /")
+
+
+class ServiceClient:
+    def __init__(
+        self,
+        base_url: str,
+        audience: str,
+        signer: TokenProvider,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float,
+        retry_wait_seconds: float = 0.5,
+    ) -> None:
+        self._base_url = base_url
+        self._audience = audience
+        self._signer = signer
+        self._client = httpx.AsyncClient(
+            base_url=base_url, transport=transport, timeout=timeout, follow_redirects=False
+        )
+        self._wait = wait_exponential(multiplier=retry_wait_seconds, max=4)
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        scope: str,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+        idempotent: bool | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id)."""
+        _check_path(path)
+        if not self._base_url:
+            raise ConnectorUnavailable(f"{self._audience} is not configured")
+        safe = method.upper() in IDEMPOTENT_METHODS if idempotent is None else idempotent
+        retry_statuses = RETRY_STATUSES if safe else NOT_PROCESSED_STATUSES
+        retry_errors: tuple[type[Exception], ...] = (
+            (httpx.TransportError,) if safe else (httpx.ConnectError, httpx.ConnectTimeout)
+        )
+        try:
+            async for attempt in AsyncRetrying(
+                stop=stop_after_attempt(MAX_ATTEMPTS),
+                wait=self._wait,
+                retry=retry_if_exception_type((_Retryable, *retry_errors)),
+            ):
+                with attempt:
+                    token = await self._signer(audience=self._audience, scope=scope)
+                    response = await self._client.request(
+                        method,
+                        path,
+                        json=json,
+                        params=params,
+                        headers={**(headers or {}), "Authorization": f"Bearer {token}"},
+                    )
+                    if response.status_code in retry_statuses:
+                        raise _Retryable
+                    return response
+        except (RetryError, httpx.TransportError):
+            pass
+        raise ConnectorUnavailable(f"{self._audience} did not answer")
+
+    async def aclose(self) -> None:
+        await self._client.aclose()

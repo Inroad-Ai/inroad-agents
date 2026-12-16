@@ -1,0 +1,313 @@
+"""inroad-api's user-scoped tools, as typed calls. Scopes: tools:read / tools:write."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from app.connectors.base import ConnectorUnavailable
+from app.connectors.inroad_api.client import InroadApiClient
+
+READ, WRITE = "tools:read", "tools:write"
+
+
+READ_KEYS = "llm:keys"
+
+
+class SendRefused(Exception):
+    """inroad-api refused a send; `code` says why, in its own words, no user data."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class InroadApi:
+    """Every call carries the capability inroad-api minted for this turn or
+    run; without it inroad-api acts for nobody."""
+
+    def __init__(self, client: InroadApiClient, capability: str | None = None) -> None:
+        self._client = client
+        self._capability = capability
+
+    def with_capability(self, capability: str | None) -> InroadApi:
+        return InroadApi(self._client, capability)
+
+    async def _json(self, method: str, path: str, *, scope: str, **kwargs: Any) -> Any:
+        headers = {"X-Inroad-Capability": self._capability} if self._capability else None
+        response = await self._client.request(method, path, scope=scope, headers=headers, **kwargs)
+        if response.status_code >= 400:
+            raise ConnectorUnavailable(
+                f"inroad-api answered {response.status_code}", status=response.status_code
+            )
+        return response.json() if response.content else None
+
+    async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
+        return await self._json("GET", f"/internal/v1/users/{user_id}/context", scope=READ)
+
+    async def llm_choice(self, user_id: uuid.UUID, purpose: str) -> dict[str, Any]:
+        return await self._json(
+            "GET", f"/internal/v1/users/{user_id}/llm/{purpose}", scope=READ_KEYS
+        )
+
+    async def key_rejected(self, user_id: uuid.UUID, purpose: str) -> None:
+        await self._json(
+            "POST", f"/internal/v1/users/{user_id}/llm/{purpose}/rejected", scope=WRITE
+        )
+
+    async def create_goal(
+        self, user_id: uuid.UUID, *, journey: str, title: str, intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals",
+            scope=WRITE,
+            json={"journey": journey, "title": title, "intent": intent},
+        )
+
+    async def reorder_goals(self, user_id: uuid.UUID, goal_ids: list[str]) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/order",
+            scope=WRITE,
+            json={"goal_ids": goal_ids},
+            idempotent=True,
+        )
+
+    async def draft_today(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        limit: int,
+        domains: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Starts drafts for the goal's top Today items (only these companies,
+        when given); they wait in Review."""
+        payload: dict[str, Any] = {"limit": limit}
+        if domains is not None:
+            payload["domains"] = domains
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/drafts",
+            scope=WRITE,
+            json=payload,
+        )
+        return list(body["started"])
+
+    async def start_company_research(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domain: str
+    ) -> dict[str, Any]:
+        """Starts research on one company for the person's goal (any journey)."""
+        result: dict[str, Any] = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/research",
+            scope=WRITE,
+            json={"domain": domain},
+        )
+        return result
+
+    async def company_research_progress(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domain: str
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/research",
+            scope=READ,
+            params={"domain": domain},
+        )
+        return result
+
+    async def company_brief(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domain: str
+    ) -> dict[str, Any]:
+        """What research found, with sources, and who to contact."""
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/brief",
+            scope=READ,
+            params={"domain": domain},
+        )
+        return result
+
+    async def save_person_draft(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        person_id: str,
+        subject: str,
+        body: str,
+    ) -> None:
+        """Keeps a message the person approved as a draft in Review; never sends."""
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/drafts",
+            scope=WRITE,
+            json={"subject": subject, "body": body},
+        )
+
+    async def send_message(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        person_id: str,
+        *,
+        sequence_index: int,
+        subject: str,
+        body: str,
+    ) -> dict[str, Any]:
+        """Sends this exact text from the person's Gmail. Irreversible: call it
+        only after the person approved this text. A refusal raises SendRefused
+        with inroad-api's code (gmail_not_connected, person_has_no_email, ...)."""
+        headers = {"X-Inroad-Capability": self._capability} if self._capability else None
+        response = await self._client.request(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/send",
+            scope=WRITE,
+            headers=headers,
+            json={"sequence_index": sequence_index, "subject": subject, "body": body},
+        )
+        if response.status_code in (409, 422, 429):
+            code = (response.json().get("error") or {}).get("code") or "send_refused"
+            raise SendRefused(str(code))
+        if response.status_code >= 400:
+            raise ConnectorUnavailable(
+                f"inroad-api answered {response.status_code}", status=response.status_code
+            )
+        result: dict[str, Any] = response.json()
+        return result
+
+    async def quiet_threads(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, days: int
+    ) -> list[dict[str, Any]]:
+        """Sent messages with no reply for `days`, with room for a follow-up."""
+        body = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/quiet-threads",
+            scope=READ,
+            params={"days": days},
+        )
+        return list(body.get("items", []))
+
+    async def fresh_contacts(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Chosen contacts with an email and no message yet, best fit first."""
+        body = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/fresh-contacts",
+            scope=READ,
+            params={"limit": limit},
+        )
+        return list(body.get("items", []))
+
+    async def founder_brief_input(self, user_id: uuid.UUID, goal_id: Any) -> dict[str, Any]:
+        """The product, customer types and latest customer search, with proof quotes."""
+        result: dict[str, Any] = await self._json(
+            "GET", f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/brief-input", scope=READ
+        )
+        return result
+
+    async def tailor_input(
+        self, user_id: uuid.UUID, goal_id: Any, company_id: Any, role: str | None
+    ) -> dict[str, Any]:
+        """One role, the company and the resume's own words, without contact details."""
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/{company_id}/tailor-input",
+            scope=READ,
+            params={"role": role} if role else None,
+        )
+        return result
+
+    async def start_founder_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
+    ) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/stages/{stage}",
+            scope=WRITE,
+        )
+
+    async def founder_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/stages/{stage}",
+            scope=READ,
+        )
+        return result
+
+    async def save_founder_result(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs/{run_id}/result",
+            scope=WRITE,
+        )
+        return result
+
+    async def request_research(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
+    ) -> list[str]:
+        """Research for those of the goal's companies not researched or queued yet."""
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/research",
+            scope=WRITE,
+            json={"domains": domains},
+        )
+        return list(body["queued"])
+
+    async def find_people(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
+    ) -> list[dict[str, Any]]:
+        """Looks people up with the user's own keys where a site named no one."""
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people",
+            scope=WRITE,
+            json={"domains": domains},
+        )
+        return list(body["items"])
+
+    async def company_status(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
+    ) -> list[dict[str, Any]]:
+        """Whether each company is researched yet and has someone to write to."""
+        body = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/companies/status",
+            scope=READ,
+            params=[("domain", d) for d in domains],
+        )
+        return list(body["items"])
+
+    async def save_matches(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID,
+        matches: list[dict[str, Any]],
+        run_id: uuid.UUID | None,
+    ) -> list[str]:
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/matches",
+            scope=WRITE,
+            json={"run_id": str(run_id) if run_id else None, "matches": matches},
+            # Saving the same domain twice updates one row, so a retry is harmless.
+            idempotent=True,
+        )
+        return list(body["company_ids"])
+
+    async def finish_run(
+        self, run_id: uuid.UUID, user_id: uuid.UUID, status: str, error_code: str | None = None
+    ) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/runs/{run_id}/finish",
+            scope=WRITE,
+            json={"user_id": str(user_id), "status": status, "error_code": error_code},
+            idempotent=True,
+        )

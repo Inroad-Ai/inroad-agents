@@ -1,0 +1,303 @@
+[
+  {
+    "key": "js_backend_payments",
+    "user_id": "cf4df07b-287a-4769-89b7-87daaf207425",
+    "goal_id": "172fad66-abc8-464c-bac2-6d179a4488d3",
+    "journey": "job_seeker",
+    "ask": {
+      "intro": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      },
+      "approved": [],
+      "question": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      }
+    },
+    "run_started": 201,
+    "plan": null,
+    "missions": {},
+    "fits": [],
+    "saved_matches": [],
+    "api_run": {
+      "status": "failed",
+      "handed_off_to": "inroad-agents"
+    },
+    "memory_confirmed": 0,
+    "ask_tools_used": [],
+    "ask_items_shown": 0,
+    "ask_error": "turn_failed"
+  },
+  {
+    "key": "js_frontend_react",
+    "user_id": "6b2bdd6a-ccbb-4e38-8111-b164985e22e2",
+    "goal_id": "40cd4738-e7ed-448a-a2af-cf5b2390e2d3",
+    "journey": "job_seeker",
+    "ask": {
+      "intro": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      },
+      "approved": [],
+      "question": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      }
+    },
+    "run_started": 201,
+    "plan": null,
+    "missions": {},
+    "fits": [],
+    "saved_matches": [],
+    "api_run": {
+      "status": "failed",
+      "handed_off_to": "inroad-agents"
+    },
+    "memory_confirmed": 0,
+    "ask_tools_used": [],
+    "ask_items_shown": 0,
+    "ask_error": "turn_failed"
+  },
+  {
+    "key": "js_data_scientist",
+    "user_id": "e57037f4-3338-4bb7-88f6-e1cc5d22304b",
+    "goal_id": "e03a8f0a-3c2b-446f-a68b-5b50f413f9a6",
+    "journey": "job_seeker",
+    "ask": {
+      "intro": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      },
+      "approved": [],
+      "question": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      }
+    },
+    "run_started": 201,
+    "plan": null,
+    "missions": {},
+    "fits": [],
+    "saved_matches": [],
+    "api_run": {
+      "status": "failed",
+      "handed_off_to": "inroad-agents"
+    },
+    "memory_confirmed": 0,
+    "ask_tools_used": [],
+    "ask_items_shown": 0,
+    "ask_error": "turn_failed"
+  },
+  {
+    "key": "founder_fintech_api",
+    "user_id": "04c3091c-6456-47c5-958e-bda24a157d4f",
+    "goal_id": "cd5db271-6e90-4823-b0ea-8af084801c55",
+    "journey": "founder",
+    "ask": {
+      "intro": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      },
+      "approved": [],
+      "question": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      }
+    },
+    "run_started": 202,
+    "plan": {
+      "id": "7f0ed9a6-a3ab-4b77-9d19-556b79b9c10d",
+      "status": "completed",
+      "planner_model": "openai:gpt-4o-mini",
+      "error_code": null,
+      "seconds": "5.957962"
+    },
+    "missions": {
+      "customer_scout": {
+        "status": "completed",
+        "items": 20,
+        "grounded": 1.0
+      },
+      "fit_judge": {
+        "status": "completed",
+        "items": 0,
+        "grounded": 1.0
+      }
+    },
+    "fits": [],
+    "saved_matches": [],
+    "api_run": null,
+    "memory_confirmed": 0,
+    "ask_tools_used": [],
+    "ask_items_shown": 0,
+    "ask_error": "turn_failed"
+  },
+  {
+    "key": "founder_game_analytics",
+    "user_id": "43de9eae-37b9-44d5-b994-fc514bd3ccd1",
+    "goal_id": "d3138234-3f6d-4eb1-8893-567ea868d0fa",
+    "journey": "founder",
+    "ask": {
+      "intro": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      },
+      "approved": [],
+      "question": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      }
+    },
+    "run_started": 202,
+    "plan": {
+      "id": "fbf2a488-cf8f-4c74-9cbc-69ce0f72609d",
+      "status": "completed",
+      "planner_model": "openai:gpt-4o-mini",
+      "error_code": null,
+      "seconds": "5.503836"
+    },
+    "missions": {
+      "customer_scout": {
+        "status": "completed",
+        "items": 10,
+        "grounded": 1.0
+      },
+      "fit_judge": {
+        "status": "completed",
+        "items": 0,
+        "grounded": 1.0
+      }
+    },
+    "fits": [],
+    "saved_matches": [],
+    "api_run": null,
+    "memory_confirmed": 0,
+    "ask_tools_used": [],
+    "ask_items_shown": 0,
+    "ask_error": "turn_failed"
+  },
+  {
+    "key": "founder_healthcare_booking",
+    "user_id": "cbaae384-5569-4301-8b42-f6160155fe55",
+    "goal_id": "376ceed8-f4f9-47ff-bcc9-b49f67cb6348",
+    "journey": "founder",
+    "ask": {
+      "intro": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      },
+      "approved": [],
+      "question": {
+        "tools": [],
+        "approvals": [],
+        "text": "",
+        "error": "turn_failed",
+        "items": 0
+      }
+    },
+    "run_started": 202,
+    "plan": {
+      "id": "156e3cd3-a24a-4b7d-8855-c5a2603e34b7",
+      "status": "completed",
+      "planner_model": "openai:gpt-4o-mini",
+      "error_code": null,
+      "seconds": "4.618139"
+    },
+    "missions": {
+      "customer_scout": {
+        "status": "completed",
+        "items": 13,
+        "grounded": 1.0
+      },
+      "fit_judge": {
+        "status": "completed",
+        "items": 6,
+        "grounded": 1.0
+      }
+    },
+    "fits": [
+      {
+        "domain": "alliance-healthcare.com",
+        "score": 60,
+        "reasons": [
+          "Fits the kind of company you described"
+        ]
+      },
+      {
+        "domain": "aminoanalytica.com",
+        "score": 60,
+        "reasons": [
+          "Fits the kind of company you described"
+        ]
+      },
+      {
+        "domain": "animahealth.com",
+        "score": 60,
+        "reasons": [
+          "Fits the kind of company you described"
+        ]
+      },
+      {
+        "domain": "anna-de.com",
+        "score": 60,
+        "reasons": [
+          "Fits the kind of company you described"
+        ]
+      },
+      {
+        "domain": "atlantichc.com",
+        "score": 60,
+        "reasons": [
+          "Fits the kind of company you described"
+        ]
+      },
+      {
+        "domain": "axappphealthcare.co.uk",
+        "score": 60,
+        "reasons": [
+          "Fits the kind of company you described"
+        ]
+      }
+    ],
+    "saved_matches": [],
+    "api_run": null,
+    "memory_confirmed": 0,
+    "ask_tools_used": [],
+    "ask_items_shown": 0,
+    "ask_error": "turn_failed"
+  }
+]
