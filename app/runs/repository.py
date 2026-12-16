@@ -68,6 +68,16 @@ async def get_plan(db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID) 
     return await db.scalar(select(Plan).where(Plan.user_id == user_id, Plan.id == plan_id))
 
 
+async def plan_for_run(db: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUID) -> Plan | None:
+    """The newest plan made for an inroad-api run."""
+    return await db.scalar(
+        select(Plan)
+        .where(Plan.user_id == user_id, Plan.api_run_id == run_id)
+        .order_by(Plan.created_at.desc())
+        .limit(1)
+    )
+
+
 async def start_plan(
     db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, plan: PlanSpec, planner: str
 ) -> None:

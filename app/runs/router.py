@@ -50,3 +50,18 @@ async def plan_events(
     return sse_response(
         sse_stream(request.app.state.event_log, service.stream_key(plan_id), last_event_id)
     )
+
+
+@router.get("/by-run/{run_id}/steps", dependencies=[Depends(caller_for(ServiceScope.PLANS_READ))])
+async def run_steps(
+    run_id: uuid.UUID,
+    request: Request,
+    user_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, list[dict[str, object]]]:
+    """What the plan for an inroad-api run has done so far. None yet is an empty list."""
+    plan = await repository.plan_for_run(db, user_id=user_id, run_id=run_id)
+    if plan is None:
+        return {"steps": []}
+    events = await request.app.state.event_log.read_after(service.stream_key(plan.id), 0)
+    return {"steps": service.steps_from(events)}

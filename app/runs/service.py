@@ -55,6 +55,22 @@ async def start(
     return plan.id
 
 
+def steps_from(events: list[Any]) -> list[dict[str, Any]]:
+    """Each mission once, in the order it started: what it found once it ended."""
+    steps: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.type == "mission.started":
+            state, detail = "running", None
+        elif event.type == "mission.completed":
+            state, detail = "done", event.summary or None
+        elif event.type == "mission.failed":
+            state, detail = "failed", "Could not finish this part"
+        else:
+            continue
+        steps[event.mission_id] = {"label": event.label, "state": state, "detail": detail}
+    return list(steps.values())
+
+
 def _brief_text(brief: dict[str, Any]) -> str:
     parts = []
     for key, value in brief.items():

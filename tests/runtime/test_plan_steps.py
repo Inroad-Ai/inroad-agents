@@ -1,0 +1,62 @@
+"""The Home banner's view of a handed-off run: the plan's missions as steps,
+read from its events, for the person the plan belongs to."""
+
+from __future__ import annotations
+
+import uuid
+
+from app.main import app
+from app.runs import repository, service
+from app.streaming.events import MissionCompleted, MissionFailed, MissionStarted
+
+
+async def test_a_runs_missions_are_listed_as_steps_for_its_owner_only(api_client, db_session, log):
+    user, run = uuid.uuid4(), uuid.uuid4()
+    plan = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=uuid.uuid4(),
+        api_run_id=run,
+        trigger="run_started",
+        goal_intent_version=None,
+    )
+    await db_session.commit()
+    key = service.stream_key(plan.id)
+    for event in (
+        MissionStarted(mission_id="m1", agent="role_scout", label="Finding open roles"),
+        MissionCompleted(
+            mission_id="m1",
+            agent="role_scout",
+            label="Finding open roles",
+            summary="19 open roles found",
+            duration_ms=5,
+        ),
+        MissionStarted(mission_id="m2", agent="company_scout", label="Finding companies"),
+        MissionFailed(
+            mission_id="m2",
+            agent="company_scout",
+            label="Finding companies",
+            reason="mission_error",
+            duration_ms=5,
+        ),
+        MissionStarted(mission_id="m3", agent="fit_judge", label="Checking fit"),
+    ):
+        await log.append(key, event)
+    app.state.event_log = log
+
+    path = f"/v1/plans/by-run/{run}/steps"
+    mine = await api_client.get(path, params={"user_id": str(user)})
+    other = await api_client.get(path, params={"user_id": str(uuid.uuid4())})
+
+    assert mine.json() == {
+        "steps": [
+            {"label": "Finding open roles", "state": "done", "detail": "19 open roles found"},
+            {
+                "label": "Finding companies",
+                "state": "failed",
+                "detail": "Could not finish this part",
+            },
+            {"label": "Checking fit", "state": "running", "detail": None},
+        ]
+    }
+    assert other.json() == {"steps": []}
