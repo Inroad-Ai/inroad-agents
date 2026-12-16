@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncpg
 from langgraph.checkpoint.base import empty_checkpoint
+from psycopg.conninfo import conninfo_to_dict
 
 from app.core.checkpointer import checkpointer_dsn, delete_threads, open_checkpointer
 from tests.conftest import plain_dsn
@@ -33,6 +34,13 @@ async def _schemas_with_checkpoints(url: str) -> set[str]:
     finally:
         await conn.close()
     return {r["table_schema"] for r in rows}
+
+
+def test_dsn_turns_asyncpg_ssl_into_libpq_sslmode():
+    # One DATABASE_URL feeds both drivers: asyncpg reads ssl=, libpq only sslmode=.
+    dsn = checkpointer_dsn("postgresql+asyncpg://u:p@h:5432/inroad?ssl=require")
+
+    assert conninfo_to_dict(dsn)["sslmode"] == "require"
 
 
 async def test_setup_creates_tables_only_in_agents(test_database_url):
