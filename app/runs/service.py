@@ -56,9 +56,14 @@ async def start(
 
 
 def steps_from(events: list[Any]) -> list[dict[str, Any]]:
-    """Each mission once, in the order it started: what it found once it ended."""
-    steps: dict[str, dict[str, Any]] = {}
+    """The planning, then each mission once in the order it started: what it
+    found once it ended. Planning is most of a short run, so it shows first."""
+    planning = {"label": "Planning your search", "state": "running", "detail": None}
+    steps: dict[str, dict[str, Any]] = {"plan": planning}
     for event in events:
+        if event.type == "plan.ready":
+            planning.update(state="done", detail=f"{len(event.missions)} steps planned")
+            continue
         if event.type == "mission.started":
             state, detail = "running", None
         elif event.type == "mission.completed":

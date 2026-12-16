@@ -7,7 +7,7 @@ import uuid
 
 from app.main import app
 from app.runs import repository, service
-from app.streaming.events import MissionCompleted, MissionFailed, MissionStarted
+from app.streaming.events import MissionCompleted, MissionFailed, MissionStarted, PlanReady
 
 
 async def test_a_runs_missions_are_listed_as_steps_for_its_owner_only(api_client, db_session, log):
@@ -23,6 +23,7 @@ async def test_a_runs_missions_are_listed_as_steps_for_its_owner_only(api_client
     await db_session.commit()
     key = service.stream_key(plan.id)
     for event in (
+        PlanReady(plan_id=str(plan.id), planned_by="playbook", rationale="", missions=[{}, {}, {}]),
         MissionStarted(mission_id="m1", agent="role_scout", label="Finding open roles"),
         MissionCompleted(
             mission_id="m1",
@@ -50,6 +51,7 @@ async def test_a_runs_missions_are_listed_as_steps_for_its_owner_only(api_client
 
     assert mine.json() == {
         "steps": [
+            {"label": "Planning your search", "state": "done", "detail": "3 steps planned"},
             {"label": "Finding open roles", "state": "done", "detail": "19 open roles found"},
             {
                 "label": "Finding companies",
@@ -60,3 +62,23 @@ async def test_a_runs_missions_are_listed_as_steps_for_its_owner_only(api_client
         ]
     }
     assert other.json() == {"steps": []}
+
+
+async def test_planning_shows_before_the_first_mission(api_client, db_session, log):
+    user, run = uuid.uuid4(), uuid.uuid4()
+    await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=uuid.uuid4(),
+        api_run_id=run,
+        trigger="run_started",
+        goal_intent_version=None,
+    )
+    await db_session.commit()
+    app.state.event_log = log
+
+    found = await api_client.get(f"/v1/plans/by-run/{run}/steps", params={"user_id": str(user)})
+
+    assert found.json() == {
+        "steps": [{"label": "Planning your search", "state": "running", "detail": None}]
+    }
