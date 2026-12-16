@@ -5,6 +5,7 @@ unqualified, and without the pin `setup()` would create them in inroad-api's
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit, urlunsplit
@@ -27,7 +28,9 @@ CHECKPOINT_TABLES = frozenset(
 def checkpointer_dsn(database_url: str) -> str:
     parts = urlsplit(database_url.replace("postgresql+asyncpg://", "postgresql://", 1))
     search_path = f"options=-csearch_path%3D{SCHEMA}"
-    query = f"{parts.query}&{search_path}" if parts.query else search_path
+    # asyncpg (SQLAlchemy) takes ssl=<mode>, libpq only sslmode=<mode>.
+    params = [re.sub(r"^ssl=", "sslmode=", p) for p in parts.query.split("&") if p]
+    query = "&".join([*params, search_path])
     return urlunsplit(parts._replace(query=query))
 
 
