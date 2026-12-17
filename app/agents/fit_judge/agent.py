@@ -40,11 +40,13 @@ def home_country(location: str | None) -> str | None:
 
 
 NO_LOCATION = "Add your location to check the place"
+ELSEWHERE = "Outside your country, kept because nothing matched there"
 
 
 def place_check(item: dict[str, Any], profile: dict[str, Any] | None) -> str:
-    """Whether the person could take this role where it is: "fits", "no", or
-    "unknown" (onsite or hybrid work, and no home country on the profile yet).
+    """Whether the person could take this role where it is: "fits", "no",
+    "unknown" (onsite or hybrid work, and no home country on the profile yet)
+    or "elsewhere" (onsite or hybrid in another country: a fallback, see `run`).
     Follows inroad-api's `match_fit.location_fit` (what Today uses), except
     that a remote role fits a remote person with no location, and an unknown
     home does not drop an onsite role: the person is asked for it instead.
@@ -61,7 +63,9 @@ def place_check(item: dict[str, Any], profile: dict[str, Any] | None) -> str:
     home = home_country((profile or {}).get("location"))
     if not home:
         return "unknown"
-    return "fits" if item.get("country") == home else "no"
+    if item.get("country") == home:
+        return "fits"
+    return "elsewhere" if item.get("country") else "no"
 
 
 # Copied from inroad-api's match_fit (seniority_fit, role_fit): agent matches
@@ -94,7 +98,11 @@ DROPPED = ("already_saved", "no_source", "place", "level", "title_words", "below
 
 
 def _judge(
-    item: dict[str, Any], brief: Brief, profile: dict[str, Any] | None
+    item: dict[str, Any],
+    brief: Brief,
+    profile: dict[str, Any] | None,
+    *,
+    elsewhere_ok: bool = False,
 ) -> tuple[int, list[str], str | None]:
     """The score, its reasons, and when the score is 0 why: "place", "level"
     or "title_words" (nothing in the title or description matched)."""
@@ -108,7 +116,7 @@ def _judge(
     lost: str | None = None
     role_fit = overlap
     if title and overlap >= 1.0:
-        if place == "no":
+        if place == "no" or (place == "elsewhere" and not elsewhere_ok):
             role_fit, lost = 0.0, "place"
         elif not level_fits(raw_title, profile):
             role_fit, lost = 0.0, "level"
@@ -129,6 +137,8 @@ def _judge(
         reasons.append(f"Role matches what you are looking for ({item['matched_role_title']})")
         if place == "unknown":
             reasons.append(NO_LOCATION)
+        if place == "elsewhere":
+            reasons.append(ELSEWHERE)
     if relevant_term:
         points += int(30 * term_fit)
         reasons.append("Fits the kind of company you described")
@@ -162,17 +172,33 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     profile = _profile_for_goal(ctx)
     best: dict[str, dict[str, Any]] = {}
     dropped = dict.fromkeys(DROPPED, 0)
+    elsewhere: list[dict[str, Any]] = []
+
+    def consider(item: dict[str, Any], value: int, reasons: list[str]) -> None:
+        current = best.get(item["domain"])
+        if current is None or value > current["fit_score"]:
+            best[item["domain"]] = {**item, "fit_score": value, "fit_reasons": reasons}
+
     for item in inputs:
         if reason := drop_reason(item, ctx.saved_domains):
             dropped[reason] += 1
             continue
         value, reasons, lost = _judge(item, brief, profile)
+        if lost == "place" and place_check(item, profile) == "elsewhere":
+            elsewhere.append(item)
+        elif value < brief.min_score:
+            dropped[lost or "below_floor"] += 1
+        else:
+            consider(item, value, reasons)
+    # Home first: other countries only when nothing matched there.
+    if best:
+        dropped["place"] += len(elsewhere)
+    for item in [] if best else elsewhere:
+        value, reasons, lost = _judge(item, brief, profile, elsewhere_ok=True)
         if value < brief.min_score:
             dropped[lost or "below_floor"] += 1
-            continue
-        current = best.get(item["domain"])
-        if current is None or value > current["fit_score"]:
-            best[item["domain"]] = {**item, "fit_score": value, "fit_reasons": reasons}
+        else:
+            consider(item, value, reasons)
     ranked = sorted(best.values(), key=lambda i: i["fit_score"], reverse=True)[: brief.limit]
     return MissionResult(
         items=ranked,

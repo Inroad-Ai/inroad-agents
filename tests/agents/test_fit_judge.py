@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from app.agents.fit_judge.agent import Brief, run, score
+from app.agents.fit_judge.agent import ELSEWHERE, Brief, run, score
 from app.catalog.base import MissionContext
 
 BRIEF = Brief(target_roles=["Data Scientist"])
@@ -192,3 +192,38 @@ async def test_a_goal_with_no_place_falls_back_to_the_profile():
     result = await run(ctx, Brief(target_roles=["Backend Engineer"]), jobs)
 
     assert [i["domain"] for i in result.items] == ["pk.example"]
+
+
+async def test_other_places_are_the_fallback_when_nothing_fits_at_home():
+    profile = {"location": "Berlin, DE", "work_preference": ["onsite"]}
+    brief = Brief(target_roles=["Backend Engineer"])
+    abroad = [_job("us.example", "Backend Engineer", "onsite", country="US")]
+
+    result = await run(_ctx(profile), brief, abroad)
+
+    assert [i["domain"] for i in result.items] == ["us.example"]
+    assert ELSEWHERE in result.items[0]["fit_reasons"]
+    assert result.extra["dropped"]["place"] == 0
+
+
+async def test_other_places_are_left_out_when_something_fits_at_home():
+    profile = {"location": "Berlin, DE", "work_preference": ["onsite"]}
+    brief = Brief(target_roles=["Backend Engineer"])
+    jobs = [
+        _job("us.example", "Backend Engineer", "onsite", country="US"),
+        _job("de.example", "Backend Engineer", "onsite", country="DE"),
+    ]
+
+    result = await run(_ctx(profile), brief, jobs)
+
+    assert [i["domain"] for i in result.items] == ["de.example"]
+    assert result.extra["dropped"]["place"] == 1
+
+
+async def test_a_remote_only_person_still_does_not_get_onsite_jobs_as_a_fallback():
+    profile = {"location": "Berlin, DE", "work_preference": ["remote"]}
+    jobs = [_job("us.example", "Backend Engineer", "onsite", country="US")]
+
+    result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert result.items == [] and result.extra["dropped"]["place"] == 1
