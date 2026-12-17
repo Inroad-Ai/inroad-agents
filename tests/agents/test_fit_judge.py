@@ -163,3 +163,32 @@ async def test_it_counts_why_each_item_was_dropped():
         "title_words": 1,
         "below_floor": 0,
     }
+
+
+async def test_the_goals_place_decides_not_where_the_person_lives():
+    # Based in Pakistan, searching Canada: the goal says where to look.
+    profile = {"location": "Karachi, PK", "work_preference": ["onsite"]}
+    goal = {"intent": {"location": "Toronto, CA", "work_preference": ["onsite"]}}
+    jobs = [
+        _job("ca.example", "Backend Engineer", "onsite", country="CA"),
+        _job("pk.example", "Backend Engineer", "onsite", country="PK"),
+    ]
+    brief = Brief(target_roles=["Backend Engineer"])
+
+    ctx = _ctx(profile)
+    ctx.goal = goal
+    result = await run(ctx, brief, jobs)
+
+    assert [i["domain"] for i in result.items] == ["ca.example"]
+    assert result.extra["dropped"]["place"] == 1
+
+
+async def test_a_goal_with_no_place_falls_back_to_the_profile():
+    profile = {"location": "Karachi, PK", "work_preference": ["onsite"]}
+    jobs = [_job("pk.example", "Backend Engineer", "onsite", country="PK")]
+
+    ctx = _ctx(profile)
+    ctx.goal = {"intent": {"location": None, "work_preference": []}}
+    result = await run(ctx, Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert [i["domain"] for i in result.items] == ["pk.example"]

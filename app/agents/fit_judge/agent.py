@@ -148,14 +148,25 @@ def score(
     return value, reasons
 
 
+# The goal copies these from the profile and can change them: where to look wins
+# over where the person lives (based in Pakistan, searching Canada).
+_GOAL_PLACE = ("location", "work_preference")
+
+
+def _profile_for_goal(ctx: MissionContext) -> dict[str, Any]:
+    intent = ctx.goal.get("intent") or {}
+    return {**ctx.profile, **{k: intent[k] for k in _GOAL_PLACE if intent.get(k)}}
+
+
 async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -> MissionResult:
+    profile = _profile_for_goal(ctx)
     best: dict[str, dict[str, Any]] = {}
     dropped = dict.fromkeys(DROPPED, 0)
     for item in inputs:
         if reason := drop_reason(item, ctx.saved_domains):
             dropped[reason] += 1
             continue
-        value, reasons, lost = _judge(item, brief, ctx.profile)
+        value, reasons, lost = _judge(item, brief, profile)
         if value < brief.min_score:
             dropped[lost or "below_floor"] += 1
             continue
