@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.fit_judge.agent import home_country
 from app.connectors.base import ConnectorUnavailable
 from app.core.logging import exception_fields
 from app.projects import repository
@@ -121,24 +122,92 @@ async def _find(
 ) -> Outcome:
     request = project.request + await _lookalike_hint(sourcing, project.request)
     found = await _run_search(db, log, project, capability, request)
+    carried = False
     if not found:
-        project.status, project.error_code = "failed", "nothing_found"
-        project.note = "No new companies fit this. Try wider words or another country."
-        await db.commit()
-        return "stop"
+        found = await _nothing_new(db, api, project, capability)
+        if not found:
+            return "stop"
+        carried = True
     project.companies = [
         {"domain": c["domain"], "name": c.get("name"), "fit_score": c.get("fit_score")}
         for c in found
     ]
+    found_text = "1 company" if len(found) == 1 else f"{len(found)} companies"
     if project.journey != _FULL_JOURNEY:
-        _goto(project, "review", f"{len(found)} companies saved to your goal.")
+        note = USING_SAVED if carried else f"{found_text} saved to your goal."
+        _goto(project, "review", note)
         project.status = "waiting"
         await db.commit()
         return "stop"
-    found_text = "1 company" if len(found) == 1 else f"{len(found)} companies"
-    _goto(project, "research", f"Found {found_text}. Researching them.")
+    _goto(project, "research", USING_SAVED if carried else f"Found {found_text}. Researching them.")
     await db.commit()
     return "next"
+
+
+USING_SAVED = "Using the matches you already have."
+CARRY_ON_LIMIT = 3
+# Why Fit Judge dropped things, in the words of "none fit ...".
+_FIT_CAUSES = (
+    ("place", "your place"),
+    ("level", "your level"),
+    ("title_words", "the roles you asked for"),
+    ("below_floor", "your goal closely enough"),
+)
+
+
+def nothing_note(dropped: dict[str, int], *, has_location: bool) -> str:
+    """What to tell the person when the search found nothing to save."""
+    total = sum(dropped.values())
+    if not total:
+        return "Nothing in our data matched this. Try wider words or another country."
+    causes = [label for key, label in _FIT_CAUSES if dropped.get(key)]
+    if dropped.get("already_saved", 0) > sum(dropped.get(k, 0) for k, _ in _FIT_CAUSES):
+        return "No new companies fit this: you already have what we found."
+    if not causes:
+        return f"{total} results were found but none could be used."
+    note = f"{total} results were found but none fit {', '.join(causes[:-1])}"
+    note += f" or {causes[-1]}." if len(causes) > 1 else f"{causes[0]}."
+    if dropped.get("place") and not has_location:
+        note += " Add your location in your profile."
+    return note
+
+
+async def _nothing_new(
+    db: AsyncSession, api: Any, project: Project, capability: str
+) -> list[dict[str, Any]]:
+    """The search saved nothing. When it only turned up what the goal already
+    has, carry on with the goal's saved matches; otherwise stop and say why."""
+    payload: dict[str, Any] = {}
+    if project.plan_id is not None:
+        payload = await runs_repository.latest_payload(
+            db, user_id=project.user_id, plan_id=project.plan_id, agent="fit_judge"
+        )
+    dropped = {k: int(v) for k, v in (payload.get("dropped") or {}).items()}
+    context = await _api(api, capability).context(project.user_id)
+    if dropped.get("already_saved"):
+        mine = [
+            c
+            for c in context.get("saved_companies", [])
+            if str(c.get("goal_id")) == str(project.goal_id)
+        ]
+        if mine:
+            return mine[:CARRY_ON_LIMIT]
+    project.status, project.error_code = "failed", "nothing_found"
+    has_location = home_country((context.get("profile") or {}).get("location")) is not None
+    project.note = nothing_note(dropped, has_location=has_location)
+    logger.info(
+        "project.stopped",
+        extra={
+            "extra_fields": {
+                "project_id": str(project.id),
+                "step": project.step,
+                "error_code": project.error_code,
+                "dropped": dropped,
+            }
+        },
+    )
+    await db.commit()
+    return []
 
 
 def _researched(company: dict[str, Any]) -> bool:

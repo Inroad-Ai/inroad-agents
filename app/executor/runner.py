@@ -70,6 +70,7 @@ async def run_plan(
                 agent=mission.agent,
                 status=status,
                 items=result.items,
+                extra=result.extra,
             )
         await db.commit()
     return results

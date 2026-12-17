@@ -40,7 +40,7 @@ def job_seeker(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     role_brief: dict[str, Any] = {"roles": roles, "remote": remote}
     home = home_country(intent.get("location") or profile.get("location"))
     if prefs and not remote and "relocation" not in prefs and home:
-        # Onsite or hybrid only: roles elsewhere would never fit (fit_judge.place_fits).
+        # Onsite or hybrid only: roles elsewhere would never fit (fit_judge.place_check).
         role_brief["country"] = home
     missions = [
         MissionSpec(id="m1", agent="role_scout", brief=role_brief),

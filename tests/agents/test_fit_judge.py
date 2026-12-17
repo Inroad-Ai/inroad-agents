@@ -5,9 +5,12 @@ to relocating (inroad-api also wants a relocation offer, which agents can't see)
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
-from app.agents.fit_judge.agent import Brief, score
+from app.agents.fit_judge.agent import Brief, run, score
+from app.catalog.base import MissionContext
 
 BRIEF = Brief(target_roles=["Data Scientist"])
 
@@ -27,7 +30,7 @@ def _role(country: str | None, workplace: str | None) -> dict:
     [
         (["onsite"], _role("DE", "onsite"), True),
         (["onsite"], _role("US", "onsite"), False),
-        (["onsite"], _role(None, None), False),  # inroad-api needs the place known
+        (["onsite"], _role(None, None), False),  # a known home, and the role is nowhere near it
         (["onsite"], _role("DE", "remote"), False),
         (["onsite"], _role("US", "remote"), False),
         (["remote"], _role("US", "remote"), True),
@@ -42,9 +45,25 @@ def test_a_role_fits_only_where_the_person_can_work(prefs, role, fits):
     assert (value > 0) is fits
 
 
-def test_remote_needs_a_known_home_country():
-    profile = {"location": "Somewhere", "work_preference": ["remote"]}
-    assert score(_role("US", "remote"), BRIEF, profile)[0] == 0
+def test_a_remote_role_fits_a_remote_person_with_no_location():
+    profile = {"location": None, "work_preference": ["remote"]}
+    assert score(_role("US", "remote"), BRIEF, profile)[0] > 0
+    assert score(_role("US", "onsite"), BRIEF, profile)[0] == 0  # not what they asked for
+
+
+def test_an_onsite_person_with_no_location_keeps_the_role_and_is_told_why():
+    profile = {"location": None, "work_preference": ["onsite"]}
+    value, reasons = score(_role("DE", "onsite"), BRIEF, profile)
+    assert value > 0 and "Add your location to check the place" in reasons
+    assert score(_role("DE", "remote"), BRIEF, profile)[0] == 0  # remote is not what they asked for
+
+
+def test_a_known_location_adds_no_location_reason():
+    profile = {"location": "Berlin, DE", "work_preference": ["onsite"]}
+    assert (
+        "Add your location to check the place"
+        not in score(_role("DE", "onsite"), BRIEF, profile)[1]
+    )
 
 
 def test_without_a_profile_place_is_not_judged():
@@ -56,7 +75,7 @@ def test_without_a_profile_place_is_not_judged():
     [
         ("Staff Data Scientist", 8.0, True),
         ("Staff Data Scientist", 5.0, False),
-        ("Principal Data Scientist", None, False),  # unknown years: never staff
+        ("Principal Data Scientist", None, True),  # unknown years: kept, not guessed at
         ("Senior Data Scientist", 2.0, False),
         ("Senior Data Scientist", None, True),
         ("Junior Data Scientist", 4.0, False),
@@ -77,3 +96,70 @@ def test_a_uk_location_is_great_britain_as_postings_say():
     assert home_country("London, UK") == "GB"
     profile = {"location": "London, UK", "work_preference": ["onsite"]}
     assert score(_role("GB", "onsite"), BRIEF, profile)[0] > 0
+
+
+def _ctx(profile: dict, saved: frozenset[str] = frozenset()) -> MissionContext:
+    return MissionContext(
+        user_id=uuid.uuid4(),
+        goal={},
+        profile=profile,
+        saved_domains=saved,
+        sourcing=None,  # type: ignore[arg-type]
+        api=None,  # type: ignore[arg-type]
+    )
+
+
+def _job(domain: str, title: str, workplace: str, **extra) -> dict:
+    return {
+        "domain": domain,
+        "source": f"https://{domain}/jobs",
+        "matched_role_title": title,
+        "workplace_type": workplace,
+        "country": "US",
+        "open_jobs": 1,
+        **extra,
+    }
+
+
+async def test_a_remote_only_person_with_no_location_keeps_the_remote_jobs():
+    jobs = [_job(f"r{i}.example", "Senior Backend Engineer", "remote") for i in range(12)]
+    jobs += [_job(f"o{i}.example", "Senior Backend Engineer", "onsite") for i in range(8)]
+    profile = {
+        "location": None,
+        "work_preference": ["remote"],
+        "target_roles": ["Backend Engineer"],
+    }
+
+    result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"], limit=3), jobs)
+
+    assert len(result.items) == 3
+    assert all(i["workplace_type"] == "remote" for i in result.items)
+
+
+async def test_it_counts_why_each_item_was_dropped():
+    brief = Brief(target_roles=["Backend Engineer"], terms=["fintech"])
+    profile = {
+        "location": "Berlin, DE",
+        "work_preference": ["onsite"],
+        "experience_years": 5.0,
+    }
+    inputs = [
+        _job("kept.example", "Backend Engineer", "onsite", country="DE"),
+        _job("saved.example", "Backend Engineer", "onsite", country="DE"),
+        _job("nosource.example", "Backend Engineer", "onsite", country="DE", source=None),
+        _job("abroad.example", "Backend Engineer", "onsite", country="US"),
+        _job("staff.example", "Staff Backend Engineer", "onsite", country="DE"),
+        _job("words.example", "Pastry Chef", "onsite", country="DE"),
+    ]
+
+    result = await run(_ctx(profile, frozenset({"saved.example"})), brief, inputs)
+
+    assert [i["domain"] for i in result.items] == ["kept.example"]
+    assert result.extra["dropped"] == {
+        "already_saved": 1,
+        "no_source": 1,
+        "place": 1,
+        "level": 1,
+        "title_words": 1,
+        "below_floor": 0,
+    }
