@@ -323,3 +323,8 @@ async def test_nothing_found_at_all_is_not_blamed_on_the_person(
 
 async def _context(profile: dict, saved: list[dict]) -> dict:
     return {"profile": profile, "goals": [], "saved_companies": saved}
+
+
+def test_the_note_names_the_places_the_person_left_out():
+    note = service.nothing_note({"excluded_place": 4}, has_location=True)
+    assert note == "4 results were found but none fit the places you left out."

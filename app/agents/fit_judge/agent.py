@@ -9,6 +9,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+from app.agents.fit_judge.places import excluded_countries, in_regions
 from app.catalog.base import MissionContext, MissionResult, SubAgent
 from app.critic.rules import drop_reason
 
@@ -53,19 +54,31 @@ def place_check(item: dict[str, Any], profile: dict[str, Any] | None) -> str:
     Relocation passes here; inroad-api also wants a relocation offer, which
     agents can't see."""
     prefs = set((profile or {}).get("work_preference") or [])
-    if not prefs or "relocation" in prefs:
+    regions = list((profile or {}).get("regions") or [])
+    country = item.get("country")
+    home = home_country((profile or {}).get("location"))
+    if not prefs:
         return "fits"
+    if "relocation" in prefs:
+        # Anywhere in the regions they chose (or at home); no region means anywhere.
+        return "fits" if not country or country == home or in_regions(country, regions) else "no"
     workplace = item.get("workplace_type")
     if "remote" in prefs and workplace == "remote":
         return "fits"
     if not prefs & {"onsite", "hybrid"} or workplace == "remote":
         return "no"
-    home = home_country((profile or {}).get("location"))
     if not home:
         return "unknown"
-    if item.get("country") == home:
+    if country == home:
         return "fits"
-    return "elsewhere" if item.get("country") else "no"
+    return "elsewhere" if country and in_regions(country, regions) else "no"
+
+
+def is_left_out(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:
+    """The posting is in a country or region the person said never to show."""
+    country = item.get("country")
+    left_out = (profile or {}).get("excluded_places") or []
+    return bool(country) and str(country).upper() in excluded_countries(list(left_out))
 
 
 # Copied from inroad-api's match_fit (seniority_fit, role_fit): agent matches
@@ -94,7 +107,15 @@ def level_fits(title: str, profile: dict[str, Any] | None) -> bool:
     return not (_MANAGES.search(title) and not any(_MANAGES.search(r) for r in targets))
 
 
-DROPPED = ("already_saved", "no_source", "place", "level", "title_words", "below_floor")
+DROPPED = (
+    "already_saved",
+    "no_source",
+    "excluded_place",
+    "place",
+    "level",
+    "title_words",
+    "below_floor",
+)
 
 
 def _judge(
@@ -160,12 +181,18 @@ def score(
 
 # The goal copies these from the profile and can change them: where to look wins
 # over where the person lives (based in Pakistan, searching Canada).
-_GOAL_PLACE = ("location", "work_preference")
+_GOAL_PLACE = ("location", "work_preference", "regions")
 
 
 def _profile_for_goal(ctx: MissionContext) -> dict[str, Any]:
     intent = ctx.goal.get("intent") or {}
-    return {**ctx.profile, **{k: intent[k] for k in _GOAL_PLACE if intent.get(k)}}
+    # Left-out places add up: what either the profile or the goal leaves out stays out.
+    left_out = [*(ctx.profile.get("excluded_places") or []), *(intent.get("excluded_places") or [])]
+    return {
+        **ctx.profile,
+        **{k: intent[k] for k in _GOAL_PLACE if intent.get(k)},
+        "excluded_places": left_out,
+    }
 
 
 async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -> MissionResult:
@@ -182,6 +209,9 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     for item in inputs:
         if reason := drop_reason(item, ctx.saved_domains):
             dropped[reason] += 1
+            continue
+        if is_left_out(item, profile):
+            dropped["excluded_place"] += 1
             continue
         value, reasons, lost = _judge(item, brief, profile)
         if lost == "place" and place_check(item, profile) == "elsewhere":

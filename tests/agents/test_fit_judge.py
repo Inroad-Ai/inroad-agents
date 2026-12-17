@@ -158,6 +158,7 @@ async def test_it_counts_why_each_item_was_dropped():
     assert result.extra["dropped"] == {
         "already_saved": 1,
         "no_source": 1,
+        "excluded_place": 0,
         "place": 1,
         "level": 1,
         "title_words": 1,
@@ -227,3 +228,81 @@ async def test_a_remote_only_person_still_does_not_get_onsite_jobs_as_a_fallback
     result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
 
     assert result.items == [] and result.extra["dropped"]["place"] == 1
+
+
+def _kept(result) -> list[str]:
+    return [i["domain"] for i in result.items]
+
+
+async def test_places_the_person_left_out_are_never_shown():
+    profile = {
+        "location": "Berlin, DE",
+        "work_preference": ["onsite", "remote"],
+        "excluded_places": ["IL", "middle_east"],
+    }
+    jobs = [
+        _job("il.example", "Backend Engineer", "onsite", country="IL"),
+        _job("ae.example", "Backend Engineer", "remote", country="AE"),  # a region they left out
+        _job("de.example", "Backend Engineer", "onsite", country="DE"),
+    ]
+
+    result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert _kept(result) == ["de.example"]
+    assert result.extra["dropped"]["excluded_place"] == 2
+
+
+async def test_the_fallback_never_picks_a_place_that_was_left_out():
+    profile = {"location": "Berlin, DE", "work_preference": ["onsite"], "excluded_places": ["IL"]}
+    jobs = [_job("il.example", "Backend Engineer", "onsite", country="IL")]
+
+    result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert result.items == []
+
+
+async def test_what_the_goal_leaves_out_adds_to_what_the_profile_leaves_out():
+    profile = {"location": "Berlin, DE", "work_preference": ["onsite"], "excluded_places": ["IL"]}
+    ctx = _ctx(profile)
+    ctx.goal = {"intent": {"excluded_places": ["US"]}}
+    jobs = [
+        _job("il.example", "Backend Engineer", "onsite", country="IL"),
+        _job("us.example", "Backend Engineer", "onsite", country="US"),
+        _job("fr.example", "Backend Engineer", "onsite", country="FR"),
+    ]
+
+    result = await run(ctx, Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert _kept(result) == ["fr.example"]
+
+
+async def test_the_fallback_stays_inside_the_regions_the_person_chose():
+    profile = {"location": "Karachi, PK", "work_preference": ["onsite"], "regions": ["canada"]}
+    jobs = [
+        _job("ca.example", "Backend Engineer", "onsite", country="CA"),
+        _job("us.example", "Backend Engineer", "onsite", country="US"),
+    ]
+
+    result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert _kept(result) == ["ca.example"]
+
+
+async def test_relocation_means_the_chosen_regions_not_anywhere():
+    profile = {"location": "Karachi, PK", "work_preference": ["relocation"], "regions": ["europe"]}
+    jobs = [
+        _job("de.example", "Backend Engineer", "onsite", country="DE"),
+        _job("us.example", "Backend Engineer", "onsite", country="US"),
+    ]
+
+    result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert _kept(result) == ["de.example"]
+
+
+async def test_worldwide_or_no_regions_means_anywhere_not_left_out():
+    for regions in ([], ["worldwide"]):
+        profile = {"location": "Karachi, PK", "work_preference": ["relocation"], "regions": regions}
+        jobs = [_job("us.example", "Backend Engineer", "onsite", country="US")]
+        result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
+        assert _kept(result) == ["us.example"]

@@ -148,6 +148,7 @@ USING_SAVED = "Using the matches you already have."
 CARRY_ON_LIMIT = 3
 # Why Fit Judge dropped things, in the words of "none fit ...".
 _FIT_CAUSES = (
+    ("excluded_place", "the places you left out"),
     ("place", "your place"),
     ("level", "your level"),
     ("title_words", "the roles you asked for"),
