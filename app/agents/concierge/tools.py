@@ -15,6 +15,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.concierge import preferences
 from app.agents.message_writer import agent as message_writer
 from app.context.builder import ContextPack
 from app.conversations import approvals
@@ -191,6 +192,72 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             {"journey": journey, "title": title[:120], "details": details[:500]},
             f"Add the goal: {title}",
             details or journey.replace("_", " "),
+        )
+
+    async def propose_goal_update(
+        goal_id: str, title: str = "", target_roles: list[str] | None = None
+    ) -> str:
+        """Change a goal the person already has: rename it, or change the roles a job
+        search looks for. Use this when they say change, switch, replace, rename or
+        update a goal ("change my goal from backend engineer to DevOps engineer").
+        The goal keeps its place; nothing is added. target_roles is for a job search only."""
+        goal = d.pack.goal(goal_id)
+        if goal is None:
+            return "No goal with that id."
+        if not title.strip() and not target_roles:
+            return "Say what changes: a new title or new target roles."
+        if target_roles and goal["journey"] != "job_seeker":
+            return "Only a job search has target roles."
+        payload: dict[str, Any] = {"goal_id": goal_id}
+        if title.strip():
+            payload["title"] = title.strip()[:120]
+        if target_roles:
+            payload["target_roles"] = [r.strip()[:100] for r in target_roles[:6]]
+        new_title = payload.get("title", goal["title"])
+        roles = f"Looks for: {', '.join(payload['target_roles'])}. " if target_roles else ""
+        return await ask_approval(
+            "update_goal",
+            payload,
+            f'Change the goal "{goal["title"]}" to "{new_title}"',
+            f"{roles}This changes your existing goal; it does not add a new one.",
+        )
+
+    async def propose_preferences(
+        add_regions: list[str] | None = None,
+        remove_regions: list[str] | None = None,
+        add_work_preference: list[str] | None = None,
+        remove_work_preference: list[str] | None = None,
+        add_left_out_places: list[str] | None = None,
+        remove_left_out_places: list[str] | None = None,
+        location: str | None = None,
+    ) -> str:
+        """Change the person's saved search preferences, the ones they set in onboarding.
+        Use it when they say where to search ("also search in Canada"), how they want to
+        work (remote, hybrid, onsite, open to relocating) or what to leave out ("not Israel").
+        Send only what changes. Regions: pakistan, middle_east, gulf_saudi, uae, europe, uk,
+        us, canada, worldwide. Work preference: remote, hybrid, onsite, relocation. Places to
+        leave out: a two-letter country code (IL) or europe, middle_east, africa, asia_pacific,
+        latin_america, north_america. location is where they live: "City, CC"."""
+        try:
+            changes = preferences.plan_changes(
+                d.pack.profile,
+                add_regions=add_regions or [],
+                remove_regions=remove_regions or [],
+                add_work_preference=add_work_preference or [],
+                remove_work_preference=remove_work_preference or [],
+                add_left_out_places=add_left_out_places or [],
+                remove_left_out_places=remove_left_out_places or [],
+                location=location,
+            )
+        except preferences.Rejected as exc:
+            return str(exc)
+        if not changes:
+            return "That is already set: nothing to change."
+        return await ask_approval(
+            "update_preferences",
+            {"changes": changes},
+            "Update your search preferences",
+            preferences.describe(changes) + ". Your job searches will use this.",
         )
 
     async def propose_goal_order(goal_ids: list[str]) -> str:
@@ -392,6 +459,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             search_jobs,
             get_company,
             propose_goal,
+            propose_goal_update,
+            propose_preferences,
             propose_goal_order,
             propose_memory,
             propose_start_work,

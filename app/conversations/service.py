@@ -365,6 +365,17 @@ async def _carry_out(
                 "on the goal page, and I'll start looking."
             )
         return f'Added the goal "{goal["title"]}".'
+    if kind == "update_goal":
+        goal = await connectors.api.update_goal(
+            user_id,
+            payload["goal_id"],
+            title=payload.get("title"),
+            target_roles=payload.get("target_roles"),
+        )
+        return f'Changed your goal to "{goal["title"]}".'
+    if kind == "update_preferences":
+        await connectors.api.update_search_preferences(user_id, payload["changes"])
+        return "Saved your search preferences. Your job searches will use them."
     if kind == "reorder_goals":
         await connectors.api.reorder_goals(user_id, payload["goal_ids"])
         return "Goal order updated."
