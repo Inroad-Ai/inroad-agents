@@ -21,7 +21,12 @@ class _Sourcing:
 
 
 def _job(domain: str) -> dict[str, Any]:
-    return {"domain": domain, "title": "Backend Engineer", "source_url": f"https://{domain}/1"}
+    return {
+        "domain": domain,
+        "title": "Backend Engineer",
+        "source_url": f"https://{domain}/1",
+        "locations": ["Remote - Worldwide"],
+    }
 
 
 def _ctx(sourcing: _Sourcing) -> MissionContext:
@@ -51,3 +56,11 @@ async def test_it_stays_in_the_country_when_there_are_jobs_there():
 
     assert sourcing.calls == ["PK"]
     assert [i["domain"] for i in result.items] == ["pk.example"]
+
+
+async def test_it_keeps_the_posting_locations_so_remote_reach_can_be_judged():
+    sourcing = _Sourcing({None: [_job("us.example")]})
+
+    result = await run(_ctx(sourcing), Brief(roles=["Backend Engineer"]), [])
+
+    assert result.items[0]["locations"] == ["Remote - Worldwide"]

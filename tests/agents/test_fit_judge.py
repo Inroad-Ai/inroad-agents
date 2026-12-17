@@ -15,8 +15,9 @@ from app.catalog.base import MissionContext
 BRIEF = Brief(target_roles=["Data Scientist"])
 
 
-def _role(country: str | None, workplace: str | None) -> dict:
+def _role(country: str | None, workplace: str | None, locations: list[str] | None = None) -> dict:
     return {
+        "locations": locations or [],
         "domain": "x.example",
         "matched_role_title": "Senior Data Scientist",
         "country": country,
@@ -33,7 +34,8 @@ def _role(country: str | None, workplace: str | None) -> dict:
         (["onsite"], _role(None, None), False),  # a known home, and the role is nowhere near it
         (["onsite"], _role("DE", "remote"), False),
         (["onsite"], _role("US", "remote"), False),
-        (["remote"], _role("US", "remote"), True),
+        (["remote"], _role("DE", "remote"), True),
+        (["remote"], _role("US", "remote"), False),  # remote, but only open to the US
         (["remote"], _role("DE", "onsite"), False),
         (["onsite", "relocation"], _role("US", "onsite"), True),
         ([], _role("US", "onsite"), True),
@@ -306,3 +308,40 @@ async def test_worldwide_or_no_regions_means_anywhere_not_left_out():
         jobs = [_job("us.example", "Backend Engineer", "onsite", country="US")]
         result = await run(_ctx(profile), Brief(target_roles=["Backend Engineer"]), jobs)
         assert _kept(result) == ["us.example"]
+
+
+@pytest.mark.parametrize(
+    ("role", "fits"),
+    [
+        (_role("DE", "remote"), True),  # in their own country
+        (_role("US", "remote"), False),  # open to the US only
+        (_role(None, "remote"), True),  # nothing restricts it
+        (_role("US", "remote", ["Remote - Worldwide"]), True),
+        (_role("US", "remote", ["Remote (EMEA)"]), True),  # Europe covers Germany
+        (_role("US", "remote", ["Remote (APAC)"]), False),
+        (_role("US", "remote", ["Remote, US only"]), False),
+    ],
+)
+def test_a_remote_role_must_be_open_to_where_the_person_works_from(role, fits):
+    profile = {"location": "Berlin, DE", "work_preference": ["remote"]}
+    assert (score(role, BRIEF, profile)[0] > 0) is fits
+
+
+def test_with_no_place_to_work_from_any_remote_role_fits():
+    profile = {"location": None, "work_preference": ["remote"]}
+    for role in (_role("US", "remote"), _role("PK", "remote", ["Remote, US only"])):
+        assert score(role, BRIEF, profile)[0] > 0
+
+
+async def test_the_goals_remote_place_decides_where_remote_roles_must_be_open():
+    profile = {"location": "Karachi, PK", "work_preference": ["remote"]}
+    ctx = _ctx(profile)
+    ctx.goal = {"intent": {"location": "Toronto, CA", "work_preference": ["remote"]}}
+    jobs = [
+        _job("ca.example", "Backend Engineer", "remote", country="CA"),
+        _job("us.example", "Backend Engineer", "remote", country="US"),
+    ]
+
+    result = await run(ctx, Brief(target_roles=["Backend Engineer"]), jobs)
+
+    assert [i["domain"] for i in result.items] == ["ca.example"]

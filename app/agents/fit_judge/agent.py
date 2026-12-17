@@ -9,7 +9,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from app.agents.fit_judge.places import excluded_countries, in_regions
+from app.agents.fit_judge.places import excluded_countries, in_regions, open_to
 from app.catalog.base import MissionContext, MissionResult, SubAgent
 from app.critic.rules import drop_reason
 
@@ -64,7 +64,8 @@ def place_check(item: dict[str, Any], profile: dict[str, Any] | None) -> str:
         return "fits" if not country or country == home or in_regions(country, regions) else "no"
     workplace = item.get("workplace_type")
     if "remote" in prefs and workplace == "remote":
-        return "fits"
+        # Remote from where the person works: any remote role when they gave no place.
+        return "fits" if open_to(country, item.get("locations") or [], home) else "no"
     if not prefs & {"onsite", "hybrid"} or workplace == "remote":
         return "no"
     if not home:

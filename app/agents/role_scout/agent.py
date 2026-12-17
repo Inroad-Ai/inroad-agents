@@ -43,6 +43,7 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
                     "matched_role_title": job["title"],
                     "matched_role_url": job["source_url"],
                     "country": job.get("country"),
+                    "locations": job.get("locations") or [],
                     "workplace_type": job.get("workplace_type"),
                     "open_jobs": 1,
                     "source": f"sourcing.job_postings:{job['source_url']}",

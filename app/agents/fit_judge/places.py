@@ -5,6 +5,8 @@ a change there needs the same change here."""
 
 from __future__ import annotations
 
+import re
+
 
 def _codes(codes: str) -> frozenset[str]:
     return frozenset(codes.split())
@@ -66,3 +68,25 @@ def in_regions(country: str, regions: list[str]) -> bool:
             return True
         allowed |= members
     return not regions or country in allowed
+
+
+_EVERYWHERE = re.compile(r"\b(worldwide|anywhere|global|globally|international)\b", re.I)
+_REGION_TEXT: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (re.compile(r"\bemea\b", re.I), _EUROPE | _MIDDLE_EAST | _AFRICA),
+    (re.compile(r"\b(europe|european union|eu)\b", re.I), _EUROPE),
+    (re.compile(r"\b(middle east|mena|gcc|gulf)\b", re.I), _MIDDLE_EAST),
+    (re.compile(r"\b(apac|asia[- ]pacific|asia|south asia)\b", re.I), _APAC),
+    (re.compile(r"\b(latam|latin america|south america)\b", re.I), _LATAM),
+    (re.compile(r"\b(north america|americas)\b", re.I), _NORTH_AMERICA | _LATAM),
+)
+
+
+def open_to(country: str | None, locations: list[str], home: str | None) -> bool:
+    """Whether a remote posting can be worked from the person's country: no place
+    to work from means anywhere, and a posting that names no place restricts nothing."""
+    text = " ".join(locations)
+    if not home or home == country or not (country or text):
+        return True
+    if _EVERYWHERE.search(text):
+        return True
+    return any(pattern.search(text) and home in members for pattern, members in _REGION_TEXT)
