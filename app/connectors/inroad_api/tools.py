@@ -65,6 +65,31 @@ class InroadApi:
             json={"journey": journey, "title": title, "intent": intent},
         )
 
+    async def update_goal(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        *,
+        title: str | None = None,
+        target_roles: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Changes a goal the person already has; adds nothing."""
+        body = {k: v for k, v in {"title": title, "target_roles": target_roles}.items() if v}
+        return await self._json(
+            "PATCH", f"/internal/v1/users/{user_id}/goals/{goal_id}", scope=WRITE, json=body
+        )
+
+    async def update_search_preferences(
+        self, user_id: uuid.UUID, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._json(
+            "PATCH",
+            f"/internal/v1/users/{user_id}/search-preferences",
+            scope=WRITE,
+            json=changes,
+            idempotent=True,
+        )
+
     async def reorder_goals(self, user_id: uuid.UUID, goal_ids: list[str]) -> None:
         await self._json(
             "POST",

@@ -238,3 +238,93 @@ async def test_erasing_the_user_drops_the_capability_and_stops_their_project(
 
     assert await redis.get(f"agents:project-capability:{project.id}") is None
     assert await service.advance(db_session, log, redis, _Api(), FakeSourcing(), project) == "stop"
+
+
+def _nothing_found(monkeypatch, dropped: dict[str, int]) -> None:
+    async def search(db, log, project, capability, request):
+        project.plan_id = uuid.uuid4()
+        return []
+
+    async def payload(db, *, user_id, plan_id, agent):
+        return {"items": [], "dropped": dropped}
+
+    monkeypatch.setattr(service, "_run_search", search)
+    monkeypatch.setattr(service.runs_repository, "latest_payload", payload)
+
+
+async def test_nothing_found_says_why_and_logs_the_counts(
+    db_session, log, redis, monkeypatch, caplog
+):
+    counts = {"place": 8, "level": 12, "already_saved": 0}
+    _nothing_found(monkeypatch, counts)
+    user, api = uuid.uuid4(), _Api()
+    api.context = lambda user_id: _context({"location": None}, [])  # type: ignore[method-assign]
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+
+    with caplog.at_level("INFO"):
+        assert await service.advance(db_session, log, redis, api, FakeSourcing(), project) == "stop"
+
+    assert (project.status, project.error_code) == ("failed", "nothing_found")
+    assert project.note == (
+        "20 results were found but none fit your place or your level. "
+        "Add your location in your profile."
+    )
+    stopped = next(r for r in caplog.records if r.message == "project.stopped")
+    assert stopped.extra_fields["dropped"] == counts  # counts only, no names
+    assert stopped.extra_fields["error_code"] == "nothing_found"
+
+
+async def test_no_new_companies_is_only_said_when_the_person_already_has_them(
+    db_session, log, redis, monkeypatch
+):
+    _nothing_found(monkeypatch, {"already_saved": 5, "place": 1})
+    user, api = uuid.uuid4(), _Api()
+    api.context = lambda user_id: _context({"location": "Berlin, DE"}, [])  # type: ignore[method-assign]
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await service.advance(db_session, log, redis, api, FakeSourcing(), project)
+    assert (project.note or "").startswith("No new companies fit this")
+
+
+async def test_nothing_new_carries_on_with_the_goals_saved_matches(
+    db_session, log, redis, monkeypatch
+):
+    _nothing_found(monkeypatch, {"already_saved": 6})
+    user, api, goal = uuid.uuid4(), _Api(), _goal()
+    saved = [{"domain": f"s{i}.example", "name": f"S{i}", "goal_id": goal["id"]} for i in range(5)]
+    saved.insert(1, {"domain": "other.example", "name": "Other", "goal_id": str(uuid.uuid4())})
+    api.context = lambda user_id: _context({}, saved)  # type: ignore[method-assign]
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=goal, request="x", capability="c"
+    )
+
+    assert await service.advance(db_session, log, redis, api, FakeSourcing(), project) == "next"
+
+    assert (project.status, project.step) == ("running", "research")
+    assert project.note == "Using the matches you already have."
+    assert [c["domain"] for c in project.companies] == ["s0.example", "s1.example", "s2.example"]
+
+
+async def test_nothing_found_at_all_is_not_blamed_on_the_person(
+    db_session, log, redis, monkeypatch
+):
+    _nothing_found(monkeypatch, {})
+    user, api = uuid.uuid4(), _Api()
+    api.context = lambda user_id: _context({}, [])  # type: ignore[method-assign]
+    project = await service.create(
+        db_session, _Arq(), redis, user_id=user, goal=_goal(), request="x", capability="c"
+    )
+    await service.advance(db_session, log, redis, api, FakeSourcing(), project)
+    assert project.note == "Nothing in our data matched this. Try wider words or another country."
+
+
+async def _context(profile: dict, saved: list[dict]) -> dict:
+    return {"profile": profile, "goals": [], "saved_companies": saved}
+
+
+def test_the_note_names_the_places_the_person_left_out():
+    note = service.nothing_note({"excluded_place": 4}, has_location=True)
+    assert note == "4 results were found but none fit the places you left out."

@@ -240,3 +240,162 @@ async def test_outreach_requests_become_a_project_the_person_approves(db_session
     blocks = [e.block for e in await log.read_after("turn:p2", 0) if e.type == "block"]
     assert blocks[0]["kind"] == "project" and blocks[0]["name"].startswith("Find 5 fintech")
     assert state.arq.jobs == ["run_project_job"] and "Review" in note
+
+
+def _deps(db_session, redis, log, tools, pack, turn: str) -> TurnDeps:
+    return TurnDeps(
+        user_id=pack.user_id,
+        db=db_session,
+        redis=redis,
+        tools=tools,  # type: ignore[arg-type]
+        pack=pack,
+        emitter=Emitter(log, turn),
+    )
+
+
+def _goal_pack(user: uuid.UUID, goal_id: str, profile: dict | None = None) -> ContextPack:
+    goals = [{"id": goal_id, "journey": "job_seeker", "title": "Backend job", "status": "active"}]
+    return ContextPack(user_id=user, profile=profile or {}, goals=goals, saved_domains=frozenset())
+
+
+async def _card(log, redis, user, turn: str) -> dict:
+    (card,) = [e for e in await log.read_after(turn, 0) if e.type == "approval.required"]
+    taken = await approvals.take(redis, user_id=user, approval_id=card.approval_id)
+    assert taken is not None
+    return {"title": card.block["title"], **taken}
+
+
+async def test_changing_a_goal_proposes_an_update_not_a_second_goal(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    goal_id = str(tools.api.goal_id)
+    deps = _deps(db_session, redis, log, tools, _goal_pack(user, goal_id), "turn:u1")
+    propose = next(t for t in build_tools(deps) if t.name == "propose_goal_update")
+
+    await propose.ainvoke(
+        {"goal_id": goal_id, "title": "DevOps engineer", "target_roles": ["DevOps Engineer"]}
+    )
+
+    card = await _card(log, redis, user, "turn:u1")
+    assert card["kind"] == "update_goal"
+    assert card["payload"] == {
+        "goal_id": goal_id,
+        "title": "DevOps engineer",
+        "target_roles": ["DevOps Engineer"],
+    }
+    assert "Backend job" in card["title"] and "DevOps engineer" in card["title"]
+    assert tools.api.created_goals == [] and tools.api.updated_goals == []
+
+
+async def test_a_goal_update_needs_a_real_goal_and_a_change(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    goal_id = str(tools.api.goal_id)
+    deps = _deps(db_session, redis, log, tools, _goal_pack(user, goal_id), "turn:u2")
+    propose = next(t for t in build_tools(deps) if t.name == "propose_goal_update")
+
+    unknown = await propose.ainvoke({"goal_id": str(uuid.uuid4()), "title": "x"})
+    nothing = await propose.ainvoke({"goal_id": goal_id})
+
+    assert "No goal with that id" in unknown and "title or" in nothing
+    assert [e for e in await log.read_after("turn:u2", 0) if e.type == "approval.required"] == []
+
+
+async def test_an_approved_goal_update_changes_that_goal(db_session):
+    from app.conversations.service import _carry_out
+
+    class _Connectors:
+        api = FakeApi(uuid.uuid4())
+
+    connectors = _Connectors()
+    payload = {"goal_id": "g1", "title": "DevOps engineer", "target_roles": ["DevOps Engineer"]}
+    kwargs = (None, None, None, connectors, uuid.uuid4(), "update_goal", payload)
+
+    assert "left that as it was" in await _carry_out(*kwargs, False)
+    assert connectors.api.updated_goals == []
+    note = await _carry_out(*kwargs, True)
+
+    assert connectors.api.updated_goals == [
+        {"goal_id": "g1", "title": "DevOps engineer", "target_roles": ["DevOps Engineer"]}
+    ]
+    assert connectors.api.created_goals == [] and "DevOps engineer" in note
+
+
+PROFILE = {
+    "location": "Karachi, PK",
+    "work_preference": ["onsite"],
+    "regions": ["us"],
+    "excluded_places": [],
+    "target_roles": ["Backend Engineer"],
+}
+
+
+async def test_also_searching_canada_adds_the_region_and_relocation(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    pack = _goal_pack(user, str(tools.api.goal_id), PROFILE)
+    propose = next(
+        t
+        for t in build_tools(_deps(db_session, redis, log, tools, pack, "turn:f1"))
+        if t.name == "propose_preferences"
+    )
+
+    await propose.ainvoke({"add_regions": ["canada"]})
+
+    card = await _card(log, redis, user, "turn:f1")
+    assert card["kind"] == "update_preferences"
+    assert card["payload"]["changes"] == {
+        "regions": ["us", "canada"],
+        "work_preference": ["onsite", "relocation"],
+    }
+    assert tools.api.updated_preferences == []
+
+
+async def test_preferences_can_leave_a_place_out_and_drop_a_region(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    pack = _goal_pack(user, str(tools.api.goal_id), {**PROFILE, "excluded_places": ["PK"]})
+    propose = next(
+        t
+        for t in build_tools(_deps(db_session, redis, log, tools, pack, "turn:f2"))
+        if t.name == "propose_preferences"
+    )
+
+    await propose.ainvoke(
+        {"add_left_out_places": ["il", "middle_east"], "remove_left_out_places": ["PK"]}
+    )
+
+    card = await _card(log, redis, user, "turn:f2")
+    assert card["payload"]["changes"] == {"excluded_places": ["IL", "middle_east"]}
+
+
+async def test_unknown_preference_values_and_no_ops_make_no_card(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    pack = _goal_pack(user, str(tools.api.goal_id), PROFILE)
+    propose = next(
+        t
+        for t in build_tools(_deps(db_session, redis, log, tools, pack, "turn:f3"))
+        if t.name == "propose_preferences"
+    )
+
+    bad = await propose.ainvoke({"add_regions": ["mars"]})
+    place = await propose.ainvoke({"add_left_out_places": ["Israel"]})
+    same = await propose.ainvoke({"add_regions": ["us"]})
+
+    assert "mars" in bad and "two-letter" in place and "already" in same
+    assert [e for e in await log.read_after("turn:f3", 0) if e.type == "approval.required"] == []
+
+
+async def test_approved_preferences_are_saved_through_inroad_api():
+    from app.conversations.service import _carry_out
+
+    class _Connectors:
+        api = FakeApi(uuid.uuid4())
+
+    connectors = _Connectors()
+    changes = {"regions": ["us", "canada"], "work_preference": ["onsite", "relocation"]}
+    payload = {"changes": changes}
+    kwargs = (None, None, None, connectors, uuid.uuid4(), "update_preferences", payload)
+
+    await _carry_out(*kwargs, False)
+    assert connectors.api.updated_preferences == []
+    note = await _carry_out(*kwargs, True)
+
+    assert connectors.api.updated_preferences == [changes]
+    assert "preferences" in note.lower()

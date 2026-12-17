@@ -131,12 +131,13 @@ async def finish_mission(
     agent: str,
     status: str,
     items: list[dict[str, Any]],
+    extra: dict[str, Any] | None = None,
 ) -> None:
     artifact = Artifact(
         user_id=user_id,
         plan_id=plan_id,
         kind=f"{agent}_result",
-        payload={"items": items},
+        payload={"items": items, **(extra or {})},
         sources=[i.get("source") for i in items if i.get("source")],
         produced_by=agent,
     )
@@ -153,9 +154,9 @@ async def finish_mission(
     )
 
 
-async def latest_items(
+async def latest_payload(
     db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, agent: str
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     artifact = await db.scalar(
         select(Artifact)
         .where(
@@ -164,7 +165,14 @@ async def latest_items(
         .order_by(Artifact.created_at.desc())
         .limit(1)
     )
-    return list(artifact.payload.get("items", [])) if artifact else []
+    return dict(artifact.payload) if artifact else {}
+
+
+async def latest_items(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, agent: str
+) -> list[dict[str, Any]]:
+    payload = await latest_payload(db, user_id=user_id, plan_id=plan_id, agent=agent)
+    return list(payload.get("items", []))
 
 
 async def latest_plan_at(

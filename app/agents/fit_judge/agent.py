@@ -9,8 +9,9 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+from app.agents.fit_judge.places import excluded_countries, in_regions, open_to
 from app.catalog.base import MissionContext, MissionResult, SubAgent
-from app.critic.rules import keep
+from app.critic.rules import drop_reason
 
 Term = Annotated[str, Field(min_length=2, max_length=100)]
 
@@ -39,21 +40,46 @@ def home_country(location: str | None) -> str | None:
     return "GB" if last == "UK" else last
 
 
-def place_fits(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:
-    """Whether the person could take this role where it is, following
-    inroad-api's `match_fit.location_fit` (what Today uses): onsite or hybrid
-    in their home country, remote when open to remote. Relocation passes here;
-    inroad-api also wants a relocation offer, which agents can't see."""
+NO_LOCATION = "Add your location to check the place"
+ELSEWHERE = "Outside your country, kept because nothing matched there"
+
+
+def place_check(item: dict[str, Any], profile: dict[str, Any] | None) -> str:
+    """Whether the person could take this role where it is: "fits", "no",
+    "unknown" (onsite or hybrid work, and no home country on the profile yet)
+    or "elsewhere" (onsite or hybrid in another country: a fallback, see `run`).
+    Follows inroad-api's `match_fit.location_fit` (what Today uses), except
+    that a remote role fits a remote person with no location, and an unknown
+    home does not drop an onsite role: the person is asked for it instead.
+    Relocation passes here; inroad-api also wants a relocation offer, which
+    agents can't see."""
     prefs = set((profile or {}).get("work_preference") or [])
-    if not prefs or "relocation" in prefs:
-        return True
-    workplace, country = item.get("workplace_type"), item.get("country")
+    regions = list((profile or {}).get("regions") or [])
+    country = item.get("country")
     home = home_country((profile or {}).get("location"))
+    if not prefs:
+        return "fits"
+    if "relocation" in prefs:
+        # Anywhere in the regions they chose (or at home); no region means anywhere.
+        return "fits" if not country or country == home or in_regions(country, regions) else "no"
+    workplace = item.get("workplace_type")
+    if "remote" in prefs and workplace == "remote":
+        # Remote from where the person works: any remote role when they gave no place.
+        return "fits" if open_to(country, item.get("locations") or [], home) else "no"
+    if not prefs & {"onsite", "hybrid"} or workplace == "remote":
+        return "no"
     if not home:
-        return False
-    if prefs & {"onsite", "hybrid"} and country == home and workplace != "remote":
-        return True
-    return "remote" in prefs and workplace == "remote"
+        return "unknown"
+    if country == home:
+        return "fits"
+    return "elsewhere" if country and in_regions(country, regions) else "no"
+
+
+def is_left_out(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:
+    """The posting is in a country or region the person said never to show."""
+    country = item.get("country")
+    left_out = (profile or {}).get("excluded_places") or []
+    return bool(country) and str(country).upper() in excluded_countries(list(left_out))
 
 
 # Copied from inroad-api's match_fit (seniority_fit, role_fit): agent matches
@@ -71,7 +97,8 @@ def level_fits(title: str, profile: dict[str, Any] | None) -> bool:
     if profile is None:
         return True
     years = profile.get("experience_years")
-    if _STAFF.search(title) and (years is None or years < 7):
+    # Unlike inroad-api, unknown years do not drop a staff-level title.
+    if _STAFF.search(title) and years is not None and years < 7:
         return False
     if _JUNIOR.search(title) and years is not None and years >= 3:
         return False
@@ -81,20 +108,40 @@ def level_fits(title: str, profile: dict[str, Any] | None) -> bool:
     return not (_MANAGES.search(title) and not any(_MANAGES.search(r) for r in targets))
 
 
-def score(
-    item: dict[str, Any], brief: Brief, profile: dict[str, Any] | None = None
-) -> tuple[int, list[str]]:
-    """Relevance first: a role overlap (at a place the person can work) or a
-    description overlap is required, and only then do hiring and the overlap's
-    strength add up. The search term that found an item is not evidence that it fits."""
+DROPPED = (
+    "already_saved",
+    "no_source",
+    "excluded_place",
+    "place",
+    "level",
+    "title_words",
+    "below_floor",
+)
+
+
+def _judge(
+    item: dict[str, Any],
+    brief: Brief,
+    profile: dict[str, Any] | None,
+    *,
+    elsewhere_ok: bool = False,
+) -> tuple[int, list[str], str | None]:
+    """The score, its reasons, and when the score is 0 why: "place", "level"
+    or "title_words" (nothing in the title or description matched)."""
     title = _words(item.get("matched_role_title"))
-    role_fit = max(
+    overlap = max(
         (len(title & _words(r)) / max(len(_words(r)), 1) for r in brief.target_roles),
         default=0.0,
     )
     raw_title = str(item.get("matched_role_title") or "")
-    if title and not (place_fits(item, profile) and level_fits(raw_title, profile)):
-        role_fit = 0.0
+    place = place_check(item, profile)
+    lost: str | None = None
+    role_fit = overlap
+    if title and overlap >= 1.0:
+        if place == "no" or (place == "elsewhere" and not elsewhere_ok):
+            role_fit, lost = 0.0, "place"
+        elif not level_fits(raw_title, profile):
+            role_fit, lost = 0.0, "level"
     described = _words(f"{item.get('name')} {item.get('industry')}")
     term_fit = max(
         (len(described & _words(t)) / max(len(_words(t)), 1) for t in brief.terms),
@@ -105,33 +152,91 @@ def score(
     relevant_role = role_fit >= 1.0
     relevant_term = term_fit >= 0.5
     if not (relevant_role or relevant_term):
-        return 0, []
+        return 0, [], lost or "title_words"
     points, reasons = 30, []
     if relevant_role:
         points += 40
         reasons.append(f"Role matches what you are looking for ({item['matched_role_title']})")
+        if place == "unknown":
+            reasons.append(NO_LOCATION)
+        if place == "elsewhere":
+            reasons.append(ELSEWHERE)
     if relevant_term:
         points += int(30 * term_fit)
         reasons.append("Fits the kind of company you described")
     if item.get("open_jobs"):
         points += 15
         reasons.append("Hiring now")
-    return min(points, 100), reasons
+    return min(points, 100), reasons, None
+
+
+def score(
+    item: dict[str, Any], brief: Brief, profile: dict[str, Any] | None = None
+) -> tuple[int, list[str]]:
+    """Relevance first: a role overlap (at a place the person can work) or a
+    description overlap is required, and only then do hiring and the overlap's
+    strength add up. The search term that found an item is not evidence that it fits."""
+    value, reasons, _ = _judge(item, brief, profile)
+    return value, reasons
+
+
+# The goal copies these from the profile and can change them: where to look wins
+# over where the person lives (based in Pakistan, searching Canada).
+_GOAL_PLACE = ("location", "work_preference", "regions")
+
+
+def _profile_for_goal(ctx: MissionContext) -> dict[str, Any]:
+    intent = ctx.goal.get("intent") or {}
+    # Left-out places add up: what either the profile or the goal leaves out stays out.
+    left_out = [*(ctx.profile.get("excluded_places") or []), *(intent.get("excluded_places") or [])]
+    return {
+        **ctx.profile,
+        **{k: intent[k] for k in _GOAL_PLACE if intent.get(k)},
+        "excluded_places": left_out,
+    }
 
 
 async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -> MissionResult:
+    profile = _profile_for_goal(ctx)
     best: dict[str, dict[str, Any]] = {}
-    for item in inputs:
-        if not keep(item, ctx.saved_domains):
-            continue
-        value, reasons = score(item, brief, ctx.profile)
-        if value < brief.min_score:
-            continue
+    dropped = dict.fromkeys(DROPPED, 0)
+    elsewhere: list[dict[str, Any]] = []
+
+    def consider(item: dict[str, Any], value: int, reasons: list[str]) -> None:
         current = best.get(item["domain"])
         if current is None or value > current["fit_score"]:
             best[item["domain"]] = {**item, "fit_score": value, "fit_reasons": reasons}
+
+    for item in inputs:
+        if reason := drop_reason(item, ctx.saved_domains):
+            dropped[reason] += 1
+            continue
+        if is_left_out(item, profile):
+            dropped["excluded_place"] += 1
+            continue
+        value, reasons, lost = _judge(item, brief, profile)
+        if lost == "place" and place_check(item, profile) == "elsewhere":
+            elsewhere.append(item)
+        elif value < brief.min_score:
+            dropped[lost or "below_floor"] += 1
+        else:
+            consider(item, value, reasons)
+    # Home first: other countries only when nothing matched there.
+    if best:
+        dropped["place"] += len(elsewhere)
+    for item in [] if best else elsewhere:
+        value, reasons, lost = _judge(item, brief, profile, elsewhere_ok=True)
+        if value < brief.min_score:
+            dropped[lost or "below_floor"] += 1
+        else:
+            consider(item, value, reasons)
     ranked = sorted(best.values(), key=lambda i: i["fit_score"], reverse=True)[: brief.limit]
-    return MissionResult(items=ranked, summary=f"{len(ranked)} fit your goal", sources=len(ranked))
+    return MissionResult(
+        items=ranked,
+        summary=f"{len(ranked)} fit your goal",
+        sources=len(ranked),
+        extra={"dropped": dropped},
+    )
 
 
 AGENT = SubAgent(
