@@ -28,15 +28,22 @@ class Brief(BaseModel):
 async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -> MissionResult:
     items: list[dict[str, Any]] = []
     for role in brief.roles:
-        for job in await ctx.sourcing.search_jobs(
+        jobs = await ctx.sourcing.search_jobs(
             q=role, country=brief.country, remote=brief.remote, limit=brief.limit
-        ):
+        )
+        if not jobs and brief.country:
+            # Nothing open in their country: look everywhere, Fit Judge keeps these as a fallback.
+            jobs = await ctx.sourcing.search_jobs(
+                q=role, country=None, remote=brief.remote, limit=brief.limit
+            )
+        for job in jobs:
             items.append(
                 {
                     "domain": job["domain"],
                     "matched_role_title": job["title"],
                     "matched_role_url": job["source_url"],
                     "country": job.get("country"),
+                    "locations": job.get("locations") or [],
                     "workplace_type": job.get("workplace_type"),
                     "open_jobs": 1,
                     "source": f"sourcing.job_postings:{job['source_url']}",

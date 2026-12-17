@@ -49,6 +49,8 @@ class FakeApi:
         self.saved: list[dict[str, Any]] = []
         self.finished: list[tuple[str, str]] = []
         self.created_goals: list[dict[str, Any]] = []
+        self.updated_goals: list[dict[str, Any]] = []
+        self.updated_preferences: list[dict[str, Any]] = []
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
         return {
@@ -91,6 +93,25 @@ class FakeApi:
         self, run_id: uuid.UUID, user_id: uuid.UUID, status: str, error_code: str | None = None
     ) -> None:
         self.finished.append((str(run_id), status))
+
+    async def update_goal(
+        self,
+        user_id: uuid.UUID,
+        goal_id: str,
+        *,
+        title: str | None = None,
+        target_roles: list[str] | None = None,
+    ) -> dict[str, Any]:
+        self.updated_goals.append(
+            {"goal_id": goal_id, "title": title, "target_roles": target_roles}
+        )
+        return {"title": title}
+
+    async def update_search_preferences(
+        self, user_id: uuid.UUID, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.updated_preferences.append(changes)
+        return changes
 
     async def create_goal(
         self, user_id: uuid.UUID, *, journey: str, title: str, intent: dict[str, Any]

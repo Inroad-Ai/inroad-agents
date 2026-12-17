@@ -6,6 +6,12 @@ from __future__ import annotations
 from typing import Any
 
 
-def keep(item: dict[str, Any], saved_domains: frozenset[str]) -> bool:
+def drop_reason(item: dict[str, Any], saved_domains: frozenset[str]) -> str | None:
     domain = (item.get("domain") or "").lower()
-    return bool(domain and item.get("source")) and domain not in saved_domains
+    if not (domain and item.get("source")):
+        return "no_source"
+    return "already_saved" if domain in saved_domains else None
+
+
+def keep(item: dict[str, Any], saved_domains: frozenset[str]) -> bool:
+    return drop_reason(item, saved_domains) is None
