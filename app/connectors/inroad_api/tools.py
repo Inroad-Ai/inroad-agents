@@ -273,6 +273,45 @@ class InroadApi:
         )
         return result
 
+    async def open_job_search_run(self, user_id: uuid.UUID, goal_id: Any) -> uuid.UUID:
+        """A match run in inroad-api that agents works on itself, already handed off."""
+        body = await self._json(
+            "POST", f"/internal/v1/users/{user_id}/goals/{goal_id}/job-seeker/runs", scope=WRITE
+        )
+        return uuid.UUID(str(body["run_id"]))
+
+    async def start_job_search_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
+    ) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/job-seeker/runs/{run_id}/stages/{stage}",
+            scope=WRITE,
+        )
+
+    async def job_search_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any, stage: str
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/job-seeker/runs/{run_id}/stages/{stage}",
+            scope=READ,
+        )
+        return result
+
+    async def update_profile_details(
+        self, user_id: uuid.UUID, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Field, specialties, shifts or years the person approved in chat."""
+        result: dict[str, Any] = await self._json(
+            "PATCH",
+            f"/internal/v1/users/{user_id}/profile-details",
+            scope=WRITE,
+            json=changes,
+            idempotent=True,
+        )
+        return result
+
     async def request_research(
         self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]
     ) -> list[str]:

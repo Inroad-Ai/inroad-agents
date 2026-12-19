@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.fit_judge.agent import home_country
+from app.agents.fit_judge.agent import country_of
 from app.connectors.base import ConnectorUnavailable
 from app.core.logging import exception_fields
 from app.projects import repository
@@ -194,7 +194,7 @@ async def _nothing_new(
         if mine:
             return mine[:CARRY_ON_LIMIT]
     project.status, project.error_code = "failed", "nothing_found"
-    has_location = home_country((context.get("profile") or {}).get("location")) is not None
+    has_location = country_of(context.get("profile")) is not None
     project.note = nothing_note(dropped, has_location=has_location)
     logger.info(
         "project.stopped",

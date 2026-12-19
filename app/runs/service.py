@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.base import MissionContext, MissionResult
 from app.catalog.registry import CATALOG
+from app.connectors.base import ConnectorUnavailable
+from app.connectors.inroad_api.tools import InroadApi
 from app.context import builder
 from app.core.deps import build_tools
 from app.core.logging import exception_fields
@@ -110,8 +112,27 @@ def plan_ready(plan_id: Any, plan: Any, planned_by: str) -> PlanReady:
     )
 
 
+SAVERS = ("match_saver", "founder_saver", "job_saver")
+
+
+def _job_search_line(plan: Any, results: dict[str, MissionResult]) -> str:
+    """inroad-api's job search reports counts, not items."""
+    by_agent = {m.agent: results[m.id] for m in plan.missions if m.id in results}
+    saver, search = by_agent.get("job_saver"), by_agent.get("job_search")
+    if saver is not None and not saver.failed and saver.extra.get("saved"):
+        saved = saver.extra["saved"]
+        noun = "company" if saved == 1 else "companies"
+        return f"Saved {saved} {noun} to your goal. They show in Companies and Today."
+    unfinished = search is None or search.failed or (saver is not None and saver.failed)
+    if unfinished or (saver is None and search is not None and search.extra.get("candidates")):
+        return "The job search did not finish this time. Try again in a moment."
+    return "Nothing new fit your goal this time."
+
+
 def outcome_line(plan: Any, results: dict[str, MissionResult]) -> str:
     """What the plan actually did, for the person: saved, found but unfit, or nothing."""
+    if any(m.agent == "job_search" for m in plan.missions):
+        return _job_search_line(plan, results)
     saved = sum(
         len(results[m.id].items)
         for m in plan.missions
@@ -128,6 +149,45 @@ def outcome_line(plan: Any, results: dict[str, MissionResult]) -> str:
     if found:
         return f"Found {found}, but none fit your goal well enough to save."
     return "Nothing in our data matched this search."
+
+
+class SearchAlreadyRunning(Exception):
+    """Another search for this goal holds the match run; this plan stops."""
+
+
+class GoalCannotSearch(Exception):
+    """inroad-api refused a search on this goal (paused, or not a job search)."""
+
+
+async def _open_job_search(
+    db: AsyncSession,
+    api: InroadApi,
+    *,
+    user_id: uuid.UUID,
+    plan_id: uuid.UUID,
+    goal_id: uuid.UUID,
+) -> uuid.UUID | None:
+    """A match run in inroad-api for a job search agents was asked to start,
+    so it runs inroad-api's own search and saves where the web reads. None
+    when inroad-api has no such route or cannot open one now: the older
+    playbook runs instead, as it did before."""
+    try:
+        run_id = await api.open_job_search_run(user_id, goal_id)
+    except ConnectorUnavailable as exc:
+        if exc.status == 409:
+            raise SearchAlreadyRunning from exc
+        if exc.status == 422:
+            raise GoalCannotSearch from exc
+        logger.warning(
+            "plan.job_search_run_unavailable", extra={"extra_fields": {"status": exc.status}}
+        )
+        return None
+    # inroad-api hands back its running run, so another plan may already hold it.
+    claimed = await repository.claim_api_run(db, user_id=user_id, plan_id=plan_id, run_id=run_id)
+    await db.commit()
+    if not claimed:
+        raise SearchAlreadyRunning
+    return run_id
 
 
 def outcome_of(results: dict[str, MissionResult], saver_ids: set[str]) -> tuple[str, str | None]:
@@ -172,6 +232,11 @@ async def execute(
         if goal is None:
             error_code = "goal_not_found"
             raise LookupError("goal not found")
+        job_search = goal.get("journey") == "job_seeker"
+        if api_run_id is None and request is None and job_search and goal_id is not None:
+            api_run_id = await _open_job_search(
+                db, tools.api, user_id=user_id, plan_id=plan_id, goal_id=goal_id
+            )
         plan, planner = await make_plan(
             user_id,
             goal,
@@ -196,9 +261,7 @@ async def execute(
             plan_id=plan_id,
         )
         results = await run_plan(db, plan_id=plan_id, plan=plan, ctx=ctx, emitter=emitter)
-        status, error_code = outcome_of(
-            results, {m.id for m in plan.missions if m.agent in ("match_saver", "founder_saver")}
-        )
+        status, error_code = outcome_of(results, {m.id for m in plan.missions if m.agent in SAVERS})
         outcome = outcome_line(plan, results)
         summaries = {k: r.summary for k, r in results.items()}
         await memory_repository.add_episode(
@@ -209,6 +272,12 @@ async def execute(
             summary="; ".join(f"{k}: {v}" for k, v in summaries.items()),
             outcome={"status": status, **summaries},
         )
+    except SearchAlreadyRunning:
+        status, error_code = "cancelled", "search_running"
+        outcome = "A search for this goal is already running. Its companies show when it ends."
+    except GoalCannotSearch:
+        error_code = "goal_cannot_search"
+        outcome = "This goal can't run a search now. Resume it on the goal page, then try again."
     except Exception as exc:  # noqa: BLE001 - recorded on the plan and the run
         logger.warning("plan.failed", extra={"extra_fields": exception_fields(exc)})
         # A failed statement aborts the session; without this every write below fails too.

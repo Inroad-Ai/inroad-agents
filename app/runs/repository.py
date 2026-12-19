@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.plan import PlanSpec
@@ -76,6 +76,40 @@ async def plan_for_run(db: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUI
         .order_by(Plan.created_at.desc())
         .limit(1)
     )
+
+
+async def set_api_run(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, run_id: uuid.UUID | None
+) -> None:
+    await db.execute(
+        update(Plan).where(Plan.user_id == user_id, Plan.id == plan_id).values(api_run_id=run_id)
+    )
+
+
+async def claim_api_run(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, run_id: uuid.UUID
+) -> bool:
+    """Puts an inroad-api run on this plan unless another live plan holds it.
+    The lock lasts until the caller commits, so two plans never both claim
+    it. A pending plan older than a lease has died and no longer holds it."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(run_id), 0))))
+    held = await db.scalar(
+        select(Plan.id)
+        .where(
+            Plan.user_id == user_id,
+            Plan.api_run_id == run_id,
+            Plan.id != plan_id,
+            or_(
+                Plan.status == "running",
+                and_(Plan.status == "pending", Plan.created_at > func.now() - LEASE),
+            ),
+        )
+        .limit(1)
+    )
+    if held is not None:
+        return False
+    await set_api_run(db, user_id=user_id, plan_id=plan_id, run_id=run_id)
+    return True
 
 
 async def start_plan(

@@ -68,3 +68,23 @@ def test_companies_are_searched_where_an_onsite_person_lives():
     plan = default_plan(goal, {"location": "Berlin, DE"})
     assert plan.missions[1].agent == "company_scout"
     assert plan.missions[1].brief.get("country") == "DE"
+
+
+def test_the_country_inroad_api_worked_out_is_used_for_any_place_name():
+    """ "Lahore, Pakistan" or "London" carry no code; inroad-api sends the country."""
+    goal = {
+        "id": "g",
+        "journey": "job_seeker",
+        "title": "Nurse job",
+        "intent": {"target_roles": ["ICU Nurse"], "work_preference": ["onsite"]},
+    }
+    plan = default_plan(goal, {"location": "Lahore, Pakistan", "country": "PK"})
+    assert plan.missions[0].brief.get("country") == "PK"
+
+    moving = {**goal, "country": "AE", "intent": {**goal["intent"], "location": "Dubai"}}
+    assert (
+        default_plan(moving, {"location": "Lahore", "country": "PK"})
+        .missions[0]
+        .brief.get("country")
+        == "AE"
+    )

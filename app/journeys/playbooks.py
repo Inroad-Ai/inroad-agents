@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from app.agents.fit_judge.agent import home_country
+from app.agents.fit_judge.agent import country_of
 from app.catalog.plan import MissionSpec, PlanSpec
 
 
@@ -38,7 +38,8 @@ def job_seeker(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     }
     remote = "remote" in prefs
     role_brief: dict[str, Any] = {"roles": roles, "remote": remote}
-    home = home_country(intent.get("location") or profile.get("location"))
+    where = intent.get("location")
+    home = country_of({"country": goal.get("country"), "location": where} if where else profile)
     if prefs and not remote and "relocation" not in prefs and home:
         # Onsite or hybrid only: roles elsewhere would never fit (fit_judge.place_check).
         role_brief["country"] = home
@@ -110,6 +111,23 @@ def founder_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     )
 
 
+def job_seeker_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    """A job search on inroad-api's own run: its search, then saving what fit."""
+    return PlanSpec(
+        missions=[
+            MissionSpec(id="m1", agent="job_search", brief={}),
+            MissionSpec(id="m2", agent="job_saver", brief={}, after=["m1"]),
+        ],
+        rationale="Job search, run by Inroad's own search",
+    )
+
+
+HANDED_OFF: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
+    "founder": founder_run,
+    "job_seeker": job_seeker_run,
+}
+
+
 def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     query = _short([goal.get("title") or ""] + _strings(goal.get("intent")), 1) or ["companies"]
     return PlanSpec(
@@ -131,6 +149,6 @@ PLAYBOOKS: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
 def default_plan(
     goal: dict[str, Any], profile: dict[str, Any], *, handed_off: bool = False
 ) -> PlanSpec:
-    if handed_off and goal.get("journey") == "founder":
-        return founder_run(goal, profile)
+    if handed_off and goal.get("journey") in HANDED_OFF:
+        return HANDED_OFF[goal["journey"]](goal, profile)
     return PLAYBOOKS.get(goal.get("journey", ""), general)(goal, profile)

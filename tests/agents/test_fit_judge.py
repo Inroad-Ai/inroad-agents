@@ -345,3 +345,24 @@ async def test_the_goals_remote_place_decides_where_remote_roles_must_be_open():
     result = await run(ctx, Brief(target_roles=["Backend Engineer"]), jobs)
 
     assert [i["domain"] for i in result.items] == ["ca.example"]
+
+
+def test_place_reads_the_country_inroad_api_worked_out():
+    from app.agents.fit_judge.agent import _profile_for_goal, country_of, place_check
+
+    onsite = {"work_preference": ["onsite"], "location": "Lahore, Pakistan"}
+    role = {"country": "PK", "workplace_type": "onsite"}
+    assert place_check(role, onsite) == "unknown"
+    assert place_check(role, {**onsite, "country": "PK"}) == "fits"
+    assert country_of({"country": "UK"}) == "GB" and country_of({"country": "pk"}) is None
+    assert country_of({"location": "Berlin, DE"}) == "DE"
+
+    ctx = MissionContext(
+        user_id=uuid.uuid4(),
+        goal={"id": "g", "country": "AE", "intent": {"location": "Dubai"}},
+        profile={**onsite, "country": "PK"},
+        saved_domains=frozenset(),
+        sourcing=None,  # type: ignore[arg-type]
+        api=None,  # type: ignore[arg-type]
+    )
+    assert country_of(_profile_for_goal(ctx)) == "AE"

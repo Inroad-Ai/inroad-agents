@@ -11,12 +11,20 @@ from app.agents.founder_stages.agent import (
     EMAIL_FINDER,
     FOUNDER_SAVER,
 )
+from app.agents.job_search.agent import JOB_SAVER, JOB_SEARCH
 from app.agents.match_saver.agent import AGENT as MATCH_SAVER
 from app.agents.role_scout.agent import AGENT as ROLE_SCOUT
 from app.catalog.base import SubAgent
 
-# Founder pipeline stages: only a handed-off founder run plans them, never the model.
-HANDOFF_ONLY = (CUSTOMER_SEARCH, BUYER_PICKER, EMAIL_FINDER, FOUNDER_SAVER)
+# Pipeline stages in inroad-api: only a run handed to agents plans them, never the model.
+HANDOFF_ONLY = (
+    CUSTOMER_SEARCH,
+    BUYER_PICKER,
+    EMAIL_FINDER,
+    FOUNDER_SAVER,
+    JOB_SEARCH,
+    JOB_SAVER,
+)
 CATALOG: dict[str, SubAgent] = {
     a.name: a
     for a in (ROLE_SCOUT, COMPANY_SCOUT, CUSTOMER_SCOUT, FIT_JUDGE, MATCH_SAVER, *HANDOFF_ONLY)
