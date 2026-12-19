@@ -7,10 +7,12 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import ValidationError
 
 from app.agents.concierge.graph import build_graph
 from app.agents.concierge.tools import TurnDeps, build_tools
@@ -399,3 +401,85 @@ async def test_approved_preferences_are_saved_through_inroad_api():
 
     assert connectors.api.updated_preferences == [changes]
     assert "preferences" in note.lower()
+
+
+async def test_a_nurse_line_of_work_is_proposed_for_the_profile(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    saved = {**PROFILE, "specialties": ["icu"], "shifts": ["day"]}
+    pack = _goal_pack(user, str(tools.api.goal_id), saved)
+    propose = next(
+        t
+        for t in build_tools(_deps(db_session, redis, log, tools, pack, "turn:d1"))
+        if t.name == "propose_profile_details"
+    )
+
+    await propose.ainvoke(
+        {
+            "career_field": "nursing",
+            "specialties": ["  ICU ", "", "Cardiac   care"],
+            "shifts": ["night", "on_call", "night"],
+            "years": 6,
+        }
+    )
+
+    card = await _card(log, redis, user, "turn:d1")
+    assert card["kind"] == "update_profile_details"
+    # Added to what is saved, never replacing it unasked.
+    assert card["payload"]["changes"] == {
+        "career_field": "nursing",
+        "specialties": ["icu", "Cardiac care"],
+        "shifts": ["day", "night", "on_call"],
+        "years": 6,
+    }
+    assert card["title"] == "Update your profile"
+    assert tools.api.updated_details == []
+
+
+async def test_profile_details_need_something_valid_to_save(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    pack = _goal_pack(user, str(tools.api.goal_id), PROFILE)
+    propose = next(
+        t
+        for t in build_tools(_deps(db_session, redis, log, tools, pack, "turn:d2"))
+        if t.name == "propose_profile_details"
+    )
+
+    empty = await propose.ainvoke({"specialties": ["  "]})
+    years = await propose.ainvoke({"years": 70})
+    many = await propose.ainvoke({"specialties": [f"s{i}" for i in range(7)], "replace": True})
+    with pytest.raises(ValidationError):
+        await propose.ainvoke({"career_field": "astronaut"})
+
+    assert "Say what to save" in empty and "between 0 and 60" in years and "up to 6" in many
+    assert [e for e in await log.read_after("turn:d2", 0) if e.type == "approval.required"] == []
+
+
+async def test_approved_profile_details_are_saved_through_inroad_api():
+    from app.conversations.service import _carry_out
+
+    class _Connectors:
+        api = FakeApi(uuid.uuid4())
+
+    connectors = _Connectors()
+    changes = {"career_field": "nursing", "shifts": ["night"]}
+    kwargs = (None, None, None, connectors, uuid.uuid4(), "update_profile_details")
+
+    await _carry_out(*kwargs, {"changes": changes}, False)
+    assert connectors.api.updated_details == []
+    note = await _carry_out(*kwargs, {"changes": changes}, True)
+
+    assert connectors.api.updated_details == [changes] and "profile" in note.lower()
+
+
+def test_the_concierge_sees_profile_readiness_as_reference_data():
+    from app.conversations.service import _system_prompt
+
+    user = uuid.uuid4()
+    readiness = {"score": 40, "level": "thin", "asks": ["Add your specialty"]}
+    with_it = ContextPack(
+        user_id=user, profile={}, goals=[], saved_domains=frozenset(), readiness=readiness
+    )
+    without = ContextPack(user_id=user, profile={}, goals=[], saved_domains=frozenset())
+
+    assert "Add your specialty" in _system_prompt(with_it, [])
+    assert "Profile readiness (job search only):\nnot measured" in _system_prompt(without, [])

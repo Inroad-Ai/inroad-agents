@@ -51,6 +51,7 @@ class FakeApi:
         self.created_goals: list[dict[str, Any]] = []
         self.updated_goals: list[dict[str, Any]] = []
         self.updated_preferences: list[dict[str, Any]] = []
+        self.updated_details: list[dict[str, Any]] = []
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
         return {
@@ -111,6 +112,12 @@ class FakeApi:
         self, user_id: uuid.UUID, changes: dict[str, Any]
     ) -> dict[str, Any]:
         self.updated_preferences.append(changes)
+        return changes
+
+    async def update_profile_details(
+        self, user_id: uuid.UUID, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.updated_details.append(changes)
         return changes
 
     async def create_goal(

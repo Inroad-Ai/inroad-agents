@@ -81,6 +81,7 @@ def _system_prompt(
         focus=focus,
         goals=json.dumps(goals) or "none yet",
         profile=json.dumps(pack.profile) or "none yet",
+        readiness=json.dumps(pack.readiness) if pack.readiness else "not measured",
         facts=json.dumps([{k: f[k] for k in ("section", "key", "value")} for f in pack.facts])
         or "none yet",
         episodes="\n".join(f"- {e}" for e in episodes) or "none yet",
@@ -376,6 +377,9 @@ async def _carry_out(
     if kind == "update_preferences":
         await connectors.api.update_search_preferences(user_id, payload["changes"])
         return "Saved your search preferences. Your job searches will use them."
+    if kind == "update_profile_details":
+        await connectors.api.update_profile_details(user_id, payload["changes"])
+        return "Saved to your profile. Your job searches will use it."
     if kind == "reorder_goals":
         await connectors.api.reorder_goals(user_id, payload["goal_ids"])
         return "Goal order updated."
