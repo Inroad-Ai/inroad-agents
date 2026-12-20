@@ -26,6 +26,18 @@ from app.memory import repository as memory_repository
 from app.streaming.emitter import Emitter
 from app.streaming.events import ApprovalRequired, BlockEvent, MemoryProposed
 
+CareerField = Literal[
+    "software", "data", "product", "nursing", "medicine", "allied_health",
+    "civil_engineering", "mechanical_engineering", "electrical_engineering",
+    "chemical_engineering", "other_engineering", "architecture", "design", "marketing",
+    "sales", "finance", "legal", "education", "trades", "operations", "hospitality", "hr",
+    "support", "research",
+]  # fmt: skip
+# inroad-api's ShiftOption.
+Shift = Literal[
+    "day", "night", "rotating", "evenings", "weekends", "on_call", "per_diem", "split",
+    "site_rotation",
+]  # fmt: skip
 Section = Literal["identity", "story", "work", "offers", "constraints", "preferences", "private"]
 
 
@@ -260,6 +272,55 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             preferences.describe(changes) + ". Your job searches will use this.",
         )
 
+    async def propose_profile_details(
+        career_field: CareerField | None = None,
+        specialties: list[str] | None = None,
+        shifts: list[Shift] | None = None,
+        years: int | None = None,
+        replace: bool = False,
+    ) -> str:
+        """Save what the person told you about their line of work, so job searches
+        and fit checks read it right: their career field, specialties (a nurse's
+        "ICU", a lawyer's "employment law"; up to 6), shifts they work and years
+        in the field. Send only what they told you. Specialties and shifts are
+        added to the saved ones; set replace only when they want the saved list
+        swapped for the one they gave. Never ask for or save licence numbers or
+        registration ids."""
+        payload: dict[str, Any] = {}
+        if career_field:
+            payload["career_field"] = career_field
+        new = [" ".join(t.split())[:60] for t in specialties or [] if t.strip()]
+        if new:
+            kept = [] if replace else list(d.pack.profile.get("specialties") or [])
+            merged: list[str] = []
+            for term in [*kept, *new]:
+                if term.lower() not in {m.lower() for m in merged}:
+                    merged.append(term)
+            if len(merged) > 6:
+                return "A profile keeps up to 6 specialties: ask which to keep."
+            payload["specialties"] = merged
+        if shifts:
+            kept_shifts = [] if replace else list(d.pack.profile.get("shifts") or [])
+            payload["shifts"] = list(dict.fromkeys([*kept_shifts, *shifts]))
+        if years is not None:
+            if not 0 <= years <= 60:
+                return "Years must be between 0 and 60."
+            payload["years"] = years
+        if not payload:
+            return "Say what to save: a career field, specialties, shifts or years."
+        parts = [
+            f"Field: {career_field.replace('_', ' ')}" if career_field else "",
+            f"Specialties: {', '.join(payload['specialties'])}" if new else "",
+            f"Shifts: {', '.join(payload['shifts']).replace('_', ' ')}" if shifts else "",
+            f"Years in the field: {years}" if years is not None else "",
+        ]
+        return await ask_approval(
+            "update_profile_details",
+            {"changes": payload},
+            "Update your profile",
+            ". ".join(p for p in parts if p) + ". Your job searches will use this.",
+        )
+
     async def propose_goal_order(goal_ids: list[str]) -> str:
         """Propose a new priority order for the person's goals, first = most important."""
         names = {str(g["id"]): g["title"] for g in d.pack.goals}
@@ -461,6 +522,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             propose_goal,
             propose_goal_update,
             propose_preferences,
+            propose_profile_details,
             propose_goal_order,
             propose_memory,
             propose_start_work,

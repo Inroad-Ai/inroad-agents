@@ -23,6 +23,8 @@ class ContextPack:
     saved_domains: frozenset[str]
     facts: list[dict[str, Any]] = field(default_factory=list)
     private_facts: list[dict[str, Any]] = field(default_factory=list)
+    # How ready a job seeker's profile is (score, level, up to 3 asks); None otherwise.
+    readiness: dict[str, Any] | None = None
 
     def goal(self, goal_id: uuid.UUID | str | None) -> dict[str, Any] | None:
         return next((g for g in self.goals if str(g["id"]) == str(goal_id)), None)
@@ -41,4 +43,5 @@ async def build(db: AsyncSession, api: InroadApi, user_id: uuid.UUID) -> Context
         saved_domains=frozenset(c["domain"].lower() for c in data.get("saved_companies", [])),
         facts=[f for f in facts if f["section"] != "private"],
         private_facts=[f for f in facts if f["section"] == "private"],
+        readiness=data.get("readiness"),
     )

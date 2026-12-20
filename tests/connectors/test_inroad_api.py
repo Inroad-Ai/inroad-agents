@@ -75,3 +75,33 @@ async def test_a_project_asks_for_research_and_people_with_the_users_capability(
     assert (await api.find_people(user, goal, ["a.example"]))[0]["outcome"] == "found"
     assert [r.url.path.rsplit("/", 1)[-1] for r in seen] == ["research", "people"]
     assert all(r.headers["X-Inroad-Capability"] == "cap-1" for r in seen)
+
+
+async def test_a_job_search_run_is_opened_followed_and_profile_details_saved():
+    seen: list[httpx.Request] = []
+    run_id = uuid.uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/job-seeker/runs"):
+            return httpx.Response(201, json={"run_id": str(run_id)})
+        if request.method == "POST":
+            return httpx.Response(202)
+        return httpx.Response(200, json={"status": "done", "counts": {"candidates": 2}})
+
+    api, user, goal = _api(handler), uuid.uuid4(), uuid.uuid4()
+    assert await api.open_job_search_run(user, goal) == run_id
+    await api.start_job_search_stage(user, goal, run_id, "search")
+    assert (await api.job_search_stage(user, goal, run_id, "search"))["status"] == "done"
+    await api.update_profile_details(user, {"shifts": ["night"]})
+
+    base = f"/internal/v1/users/{user}"
+    stage = f"{base}/goals/{goal}/job-seeker/runs/{run_id}/stages/search"
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("POST", f"{base}/goals/{goal}/job-seeker/runs"),
+        ("POST", stage),
+        ("GET", stage),
+        ("PATCH", f"{base}/profile-details"),
+    ]
+    assert json.loads(seen[3].content) == {"shifts": ["night"]}
+    assert all(r.headers["X-Inroad-Capability"] == "cap-1" for r in seen)
