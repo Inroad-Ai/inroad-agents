@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from app.agents.outreach_writer import agent as writer
 from app.connectors.inroad_api.tools import DraftRefused, DraftRejected
@@ -57,7 +58,7 @@ class _Api:
 class _Model:
     def __init__(self) -> None:
         self.prompts: list[str] = []
-        self.schemas: list[type] = []
+        self.schemas: list[type[BaseModel]] = []
 
     def __call__(self, choice, schema):
         self.schemas.append(schema)
