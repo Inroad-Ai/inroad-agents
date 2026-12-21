@@ -74,7 +74,12 @@ def _system_prompt(
         else "no goal in particular"
     )
     goals = [
-        {k: g.get(k) for k in ("id", "journey", "title", "status", "priority")} for g in pack.goals
+        {
+            **{k: g.get(k) for k in ("id", "journey", "title", "status", "priority")},
+            # What each goal looks for: the product, who to meet, the industry.
+            "intent": json.dumps(g.get("intent") or {})[:600],
+        }
+        for g in pack.goals
     ]
     return load_prompt(
         "concierge",
@@ -358,8 +363,13 @@ async def _carry_out(
         # The goal's intent is filled from the profile (job seeker) or the product
         # page (founder) in inroad-api; a chat line can't stand in for either.
         goal = await connectors.api.create_goal(
-            user_id, journey=payload["journey"], title=payload["title"], intent={}
+            user_id,
+            journey=payload["journey"],
+            title=payload["title"],
+            intent=payload.get("intent") or {},
         )
+        if payload["journey"] == "meet_people":
+            return f'Added the goal "{goal["title"]}". The first search has started.'
         if payload["journey"] == "founder":
             return (
                 f'Added the goal "{goal["title"]}". Fill in your product and who buys it '
@@ -397,7 +407,7 @@ async def _carry_out(
             WorkflowStarted(
                 plan_id=str(plan_id),
                 goal_id=payload["goal_id"],
-                summary="Searching, checking fit and saving matches",
+                summary="Working on your goal",
             )
         )
         return "Started. Each step shows below as it runs, and the result at the end."
@@ -437,7 +447,8 @@ async def _carry_out(
         )
         return (
             "Project started. It finds companies, researches them, finds the right person "
-            "and drafts a message to each; the drafts wait in Review. Nothing is sent."
+            "and drafts a message to each. Drafts go to Review, or are sent for you if you "
+            "chose automatic sending."
         )
     return "Nothing to do."
 

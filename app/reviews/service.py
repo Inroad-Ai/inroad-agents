@@ -312,7 +312,7 @@ def _note(title: str, drafts: list[dict[str, Any]], searching: bool, follow_ups:
             f"{d.get('domain')}"
             for d in drafts
         )
-        parts.append(f"drafted {listed}, waiting in Review")
+        parts.append(f"drafted {listed}, now in Review")
     if searching:
         parts.append("started a new search for matches")
     return f'Daily review of "{title}": ' + ("; ".join(parts) or "nothing new to draft") + "."

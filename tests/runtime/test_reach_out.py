@@ -7,6 +7,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
+
 from app.agents.concierge import tools as concierge_tools
 from app.agents.concierge.tools import TurnDeps, build_tools
 from app.agents.outreach_writer.agent import Written
@@ -258,3 +260,69 @@ async def test_a_message_the_checker_keeps_refusing_shows_no_card(
     assert "could not write a message" in out
     events = await log.read_after("turn:refused", 0)
     assert not [e for e in events if e.type == "approval.required"]
+
+
+def _tool(db_session, redis, log, key: str, tools, name: str):
+    deps = _deps(db_session, redis, log, key, tools)
+    return deps, next(t for t in build_tools(deps) if t.name == name)
+
+
+@pytest.mark.parametrize(
+    "asked, intent",
+    [
+        (
+            {
+                "journey": "meet_people",
+                "who": "Climate founders",
+                "why": "Advice",
+                "where": ["Berlin"],
+            },
+            {"who": "Climate founders", "why": "Advice", "where": ["Berlin"]},
+        ),
+        ({"journey": "explore", "industry": "Grid batteries"}, {"industry": "Grid batteries"}),
+        ({"journey": "founder"}, {}),
+    ],
+)
+async def test_a_goal_of_any_journey_can_be_proposed_and_added(
+    db_session, redis, log, asked, intent
+):
+    tools = _Tools()
+    deps, propose = _tool(db_session, redis, log, "turn:g1", tools, "propose_goal")
+
+    await propose.ainvoke({"title": "My goal", **asked})
+
+    (card,) = [e for e in await log.read_after("turn:g1", 0) if e.type == "approval.required"]
+    taken = await approvals.take(redis, user_id=deps.user_id, approval_id=card.approval_id)
+    await _decide(db_session, log, tools, deps, taken, True)
+    assert tools.api.created_goals[-1]["intent"] == intent
+    assert tools.api.created_goals[-1]["journey"] == asked["journey"]
+
+
+async def test_a_meet_goal_without_who_asks_for_it(db_session, redis, log):
+    _, propose = _tool(db_session, redis, log, "turn:g2", _Tools(), "propose_goal")
+    out = await propose.ainvoke({"journey": "meet_people", "title": "Meet people"})
+    assert "who" in out.lower()
+
+
+async def test_results_of_the_goal_being_viewed_are_read_back(db_session, redis, log):
+    tools = _Tools()
+
+    async def goal_results(user_id, goal_id):
+        return {"status": "completed", "items": [{"name": "Acme Cloud", "why": "Hiring"}]}
+
+    tools.api.goal_results = goal_results  # type: ignore[attr-defined]
+    _, read = _tool(db_session, redis, log, "turn:g3", tools, "get_results")
+
+    out = await read.ainvoke({})
+
+    assert "Acme Cloud" in out and "completed" in out
+
+
+async def test_a_project_is_only_for_a_job_search(db_session, redis, log):
+    deps, propose = _tool(db_session, redis, log, "turn:g4", _Tools(), "propose_project")
+    goal_id = str(deps.pack.goals[0]["id"])  # the helper's goal is a founder's
+
+    out = await propose.ainvoke({"goal_id": goal_id, "request": "write to them"})
+
+    assert "propose_start_work" in out
+    assert not [e for e in await log.read_after("turn:g4", 0) if e.type == "approval.required"]

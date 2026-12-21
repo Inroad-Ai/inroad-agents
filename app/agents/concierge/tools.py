@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.concierge import preferences
 from app.agents.concierge.drafts import MAX_ANGLE_CHARS, DraftNotWritten, written_by_api
+from app.agents.industry_map import agent as industry_map
 from app.agents.outreach_writer import agent as outreach_writer
 from app.connectors.inroad_api.tools import DraftRefused, NotSupported
 from app.context.builder import ContextPack
@@ -42,6 +43,15 @@ Shift = Literal[
     "site_rotation",
 ]  # fmt: skip
 Section = Literal["identity", "story", "work", "offers", "constraints", "preferences", "private"]
+
+
+# What starting work on a goal does, per journey.
+_WORK = {
+    "job_seeker": "Search for roles that fit and save the best companies to this goal.",
+    "founder": "Find customers for your product, a person at each, and draft the first messages.",
+    "meet_people": "Find people who fit and draft messages to the best of them.",
+    "explore": "Map the industry: companies, roles and funding.",
+}
 
 
 @dataclass
@@ -199,14 +209,31 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return json.dumps(record, default=str)[:6000] if record else "Nothing held for that domain."
 
     async def propose_goal(
-        journey: Literal["job_seeker", "founder"], title: str, details: str = ""
+        journey: Literal["job_seeker", "founder", "meet_people", "explore"],
+        title: str,
+        details: str = "",
+        who: str = "",
+        why: str = "",
+        where: list[str] | None = None,
+        industry: str = "",
     ) -> str:
-        """Propose a new goal for the person (they approve it)."""
+        """Propose a new goal for the person (they approve it). A meet people goal
+        needs `who` they want to meet (and `why`, `where` if said); an explore goal
+        needs the `industry`."""
+        intent: dict[str, Any] = {}
+        if journey == "meet_people":
+            if not who.strip():
+                return "Ask who they want to meet first."
+            intent = {"who": who.strip()[:200], "why": why.strip()[:500], "where": where or []}
+        elif journey == "explore":
+            if not industry.strip():
+                return "Ask which industry they want to understand first."
+            intent = {"industry": industry.strip()[:120]}
         return await ask_approval(
             "create_goal",
-            {"journey": journey, "title": title[:120], "details": details[:500]},
+            {"journey": journey, "title": title[:120], "intent": intent},
             f"Add the goal: {title}",
-            details or journey.replace("_", " "),
+            details or who or industry or journey.replace("_", " "),
         )
 
     async def propose_goal_update(
@@ -366,24 +393,30 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             "start_plan",
             {"goal_id": goal_id},
             f"Start work on: {goal['title']}",
-            "Search, check fit and save the best companies to this goal.",
+            _WORK.get(goal["journey"], "Search, check fit and save the best to this goal."),
         )
 
     async def propose_project(goal_id: str, request: str) -> str:
-        """Propose a project for one of the person's goals: Inroad's agents find
+        """Propose a project for a job search goal: Inroad's agents find
         companies, research each, find the right person there and draft a first
-        message to each. Drafts wait in Review; nothing is sent. Use it when they
-        ask for outreach, messages or drafts, or for a batch of companies worked
-        end to end. `request` is what they asked for, in their words."""
+        message to each. Use it when they ask for outreach, messages or drafts, or
+        for a batch of companies worked end to end. `request` is what they asked
+        for, in their words."""
         goal = d.pack.goal(goal_id)
         if goal is None:
             return "No goal with that id."
+        if goal["journey"] != "job_seeker":
+            return (
+                "Projects are for job searches. For this goal use propose_start_work: its "
+                "search finds the people and writes to the best of them."
+            )
         return await ask_approval(
             "start_project",
             {"goal_id": goal_id, "request": request[:500]},
             f"Start a project: {request[:80]}",
             "Find companies, research each one, find the right person and draft a first "
-            "message to each. Drafts wait in Review; nothing is sent.",
+            "message to each. Drafts go to Review, or are sent for you if you chose "
+            "automatic sending.",
         )
 
     def goal_for(goal_id: str | None) -> str | None:
@@ -527,6 +560,32 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             " it in Review."
         )
 
+    async def get_results(goal_id: str | None = None) -> str:
+        """What the latest search for a goal found: customers, people to meet or
+        companies, and whether it is still running. Use it for "what did you find"."""
+        gid = goal_for(goal_id)
+        if gid is None:
+            return "The person has no active goal."
+        async with d.emitter.tool("get_results", "Reading what was found", "") as tool:
+            found = await d.tools.api.goal_results(d.user_id, gid)
+            tool.done(f"{len(found.get('items', []))} results")
+        return _clip(found, limit=10000)
+
+    async def explore_industry(industry: str) -> str:
+        """Map an industry from Inroad's data: companies, the roles they hire for,
+        funding news and a short read of it."""
+        async with d.emitter.tool("explore_industry", "Mapping the industry", industry) as tool:
+            _, result = await industry_map.mapped(
+                d.redis, d.tools.sourcing, d.tools.keys, d.user_id, industry
+            )
+            if result is None:
+                tool.done("Could not map it")
+                return "The map could not be made."
+            tool.done(
+                f"{len(result['companies'])} companies mapped", sources=len(result["companies"])
+            )
+        return _clip(result, limit=8000)
+
     return [
         StructuredTool.from_function(coroutine=fn)
         for fn in (
@@ -544,5 +603,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             research_company,
             look_up_people,
             write_message,
+            get_results,
+            explore_industry,
         )
     ]
