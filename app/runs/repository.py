@@ -78,6 +78,17 @@ async def plan_for_run(db: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUI
     )
 
 
+async def latest_plan_for_goal(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
+) -> Plan | None:
+    return await db.scalar(
+        select(Plan)
+        .where(Plan.user_id == user_id, Plan.goal_id == goal_id)
+        .order_by(Plan.created_at.desc())
+        .limit(1)
+    )
+
+
 async def set_api_run(
     db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, run_id: uuid.UUID | None
 ) -> None:

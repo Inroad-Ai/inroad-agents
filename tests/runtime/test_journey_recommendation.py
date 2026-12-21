@@ -102,3 +102,57 @@ async def test_what_onboarding_collected_goes_to_the_model_with_both_answers(mon
     assert found["journey"] == "founder"
     prompt = asked[0]
     assert "I run a booking app for clinics" in prompt and "Bookly" in prompt
+
+
+async def test_a_goal_that_fits_none_of_the_four_gets_its_own_named_path(monkeypatch):
+    _model(
+        monkeypatch,
+        Recommendation(
+            journey="general",
+            clear=True,
+            reason="You want design clients for your freelance work.",
+            label="Freelance clients",
+        ),
+    )
+
+    found = await recommender.recommend(object(), "find clients for my freelance design work")
+
+    assert found == {
+        "journey": "general",
+        "clear": True,
+        "reason": "You want design clients for your freelance work.",
+        "label": "Freelance clients",
+    }
+
+
+async def test_a_general_path_without_a_name_is_called_something_else(monkeypatch):
+    _model(monkeypatch, Recommendation(journey="general", clear=True, reason="You want something."))
+
+    found = await recommender.recommend(object(), "something unusual")
+
+    assert found["label"] == "Something else"
+
+
+async def test_what_the_model_understood_comes_back_so_the_person_types_less(monkeypatch):
+    _model(
+        monkeypatch,
+        Recommendation(
+            journey="meet_people",
+            clear=True,
+            reason="You want mentors.",
+            label="ignored for a named path",
+            who="Climate founders",
+            where="Berlin",
+            industry="  ",
+            roles=["Founder", "CEO"],
+        ),
+    )
+
+    found = await recommender.recommend(object(), "I want to meet climate founders in Berlin")
+
+    assert "label" not in found
+    assert found["details"] == {
+        "who": "Climate founders",
+        "where": "Berlin",
+        "roles": ["Founder", "CEO"],
+    }

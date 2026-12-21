@@ -82,3 +82,38 @@ async def test_planning_shows_before_the_first_mission(api_client, db_session, l
     assert found.json() == {
         "steps": [{"label": "Planning your search", "state": "running", "detail": None}]
     }
+
+
+async def test_a_goals_newest_plan_is_read_with_its_steps_for_its_owner_only(
+    api_client, db_session, log
+):
+    user, goal = uuid.uuid4(), uuid.uuid4()
+    await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        api_run_id=None,
+        trigger="goal_created",
+        goal_intent_version=None,
+    )
+    newest = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        api_run_id=None,
+        trigger="suggestion",
+        goal_intent_version=None,
+    )
+    await db_session.commit()
+    await log.append(
+        service.stream_key(newest.id),
+        PlanReady(plan_id=str(newest.id), planned_by="playbook", rationale="", missions=[{}]),
+    )
+    app.state.event_log = log
+
+    mine = await api_client.get(f"/v1/goals/{goal}/plan", params={"user_id": str(user)})
+    other = await api_client.get(f"/v1/goals/{goal}/plan", params={"user_id": str(uuid.uuid4())})
+
+    assert mine.json()["status"] == "pending"
+    assert mine.json()["steps"][0]["label"] == "Planning your search"
+    assert other.json() == {"status": "none", "steps": []}

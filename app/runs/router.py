@@ -71,6 +71,21 @@ async def run_steps(
     return {"steps": service.steps_from(events)}
 
 
+@goal_router.get("/{goal_id}/plan", dependencies=[Depends(caller_for(ServiceScope.PLANS_READ))])
+async def goal_plan(
+    goal_id: uuid.UUID,
+    request: Request,
+    user_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Where the goal's newest plan stands and what its missions have done."""
+    plan = await repository.latest_plan_for_goal(db, user_id=user_id, goal_id=goal_id)
+    if plan is None:
+        return {"status": "none", "steps": []}
+    events = await request.app.state.event_log.read_after(service.stream_key(plan.id), 0)
+    return {"status": plan.status, "steps": service.steps_from(events)}
+
+
 @goal_router.get(
     "/{goal_id}/suggestions", dependencies=[Depends(caller_for(ServiceScope.PLANS_READ))]
 )
