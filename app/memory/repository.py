@@ -109,3 +109,25 @@ async def recent_episodes(db: AsyncSession, *, user_id: uuid.UUID, limit: int = 
         .limit(limit)
     )
     return list(rows)
+
+
+async def goal_episodes(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID, limit: int = 5
+) -> list[Episode]:
+    rows = await db.scalars(
+        select(Episode)
+        .where(Episode.user_id == user_id, Episode.goal_id == goal_id)
+        .order_by(Episode.created_at.desc())
+        .limit(limit)
+    )
+    return list(rows)
+
+
+async def latest_suggestions(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """The next steps the goal's newest run that wrote any suggested."""
+    for episode in await goal_episodes(db, user_id=user_id, goal_id=goal_id):
+        if episode.outcome.get("suggestions"):
+            return list(episode.outcome["suggestions"])
+    return []

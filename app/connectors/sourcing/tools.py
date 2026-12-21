@@ -11,6 +11,8 @@ from app.connectors.sourcing.client import SourcingClient
 READ = "research:read"
 # Funding rounds and investor portfolios are signals sourcing publishes.
 SIGNALS = "signals:read"
+# The live web through sourcing: search, read a page, keep what was found.
+COLLECT = "research:collect"
 
 
 class Sourcing:
@@ -75,3 +77,36 @@ class Sourcing:
             return []
         body = await self._get("/v1/company-backers", {"domain": domains}, scope=SIGNALS)
         return list(body["items"]) if body else []
+
+    async def _post(
+        self, path: str, body: dict[str, Any], *, idempotent: bool | None = None
+    ) -> Any:
+        response = await self._client.request(
+            "POST", path, scope=COLLECT, json=body, idempotent=idempotent
+        )
+        if response.status_code >= 400:
+            raise ConnectorUnavailable(
+                f"inroad-sourcing answered {response.status_code}", status=response.status_code
+            )
+        return response.json()
+
+    async def web_search(self, query: str, max_results: int = 8) -> dict[str, Any]:
+        """{results: [{url, title, description}], unavailable}. Public pages only."""
+        result: dict[str, Any] = await self._post(
+            "/v1/web-search", {"query": query, "max_results": max_results}
+        )
+        return result
+
+    async def read_page(self, url: str) -> dict[str, Any]:
+        """{url, title, text, outcome}. Read by sourcing (robots.txt respected), kept a week."""
+        result: dict[str, Any] = await self._post(
+            "/v1/web-pages/read", {"url": url}, idempotent=True
+        )
+        return result
+
+    async def save_findings(self, findings: list[dict[str, Any]]) -> dict[str, Any]:
+        """Public facts and companies, each with its quote and page, into the shared pool."""
+        result: dict[str, Any] = await self._post(
+            "/v1/web-findings", {"findings": findings}, idempotent=True
+        )
+        return result

@@ -527,6 +527,19 @@ class InroadApi:
         )
         return result
 
+    async def found_people(
+        self, user_id: uuid.UUID, goal_id: Any, people: list[dict[str, Any]]
+    ) -> int:
+        """People a research session read about, saved to the goal; returns how many were new."""
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people-found",
+            scope=WRITE,
+            json={"people": people},
+            idempotent=True,
+        )
+        return int(body["saved"])
+
     async def goal_results(self, user_id: uuid.UUID, goal_id: Any) -> dict[str, Any]:
         """The goal's latest search and what it found; never an email address."""
         result: dict[str, Any] = await self._json(

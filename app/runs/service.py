@@ -11,6 +11,7 @@ from arq.connections import ArqRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.base import MissionContext, MissionResult
+from app.catalog.plan import validate_plan
 from app.catalog.registry import CATALOG
 from app.connectors.base import ConnectorUnavailable
 from app.connectors.inroad_api.tools import InroadApi
@@ -18,8 +19,11 @@ from app.context import builder
 from app.core.deps import build_tools
 from app.core.logging import exception_fields
 from app.core.security.capability import Capability
+from app.core.settings import settings
+from app.executor.budget import MAX_ROUNDS, RunBudget
 from app.executor.runner import run_plan
 from app.memory import repository as memory_repository
+from app.planner import sessions
 from app.planner.planner import make_plan
 from app.runs import repository
 from app.streaming.emitter import Emitter
@@ -186,6 +190,89 @@ def outcome_line(plan: Any, results: dict[str, MissionResult]) -> str:
     return "Nothing in our data matched this search."
 
 
+# Grounded findings after which a review round is not worth another model call.
+ENOUGH_FINDINGS = 3
+
+
+def _session_results(plan: Any, results: dict[str, MissionResult]) -> list[MissionResult]:
+    return [
+        results[m.id] for m in plan.missions if m.agent == "research_session" and m.id in results
+    ]
+
+
+def _session_line(plan: Any, results: dict[str, MissionResult]) -> str:
+    done = _session_results(plan, results)
+    nouns = (
+        ("companies", "company", "companies"),
+        ("people", "person", "people"),
+        ("facts", "fact", "facts"),
+    )
+    parts = []
+    for key, one, many in nouns:
+        n = sum(r.extra.get(key, 0) for r in done)
+        if n:
+            parts.append(f"{n} {one if n == 1 else many}")
+    return f" Web research also found {', '.join(parts)}." if parts else ""
+
+
+async def _past(db: AsyncSession, user_id: uuid.UUID, goal_id: uuid.UUID | None) -> str:
+    if goal_id is None:
+        return ""
+    episodes = await memory_repository.goal_episodes(db, user_id=user_id, goal_id=goal_id, limit=3)
+    return "\n".join(f"- {e.summary}" for e in episodes)
+
+
+async def _more_rounds(
+    db: AsyncSession,
+    *,
+    plan: Any,
+    results: dict[str, MissionResult],
+    tried: list[str],
+    plan_id: uuid.UUID,
+    ctx: MissionContext,
+    emitter: Emitter,
+    keys: Any,
+    past: str,
+) -> Any:
+    """Review rounds: while little grounded came back and the allowance lasts, ask for new
+    objectives, knowing what was tried, and run them as sessions beside the finished ones."""
+    budget: RunBudget = ctx.budget
+    for _ in range(MAX_ROUNDS - 1):
+        done = _session_results(plan, results)
+        if not done or sum(len(r.items) for r in done) >= ENOUGH_FINDINGS:
+            break
+        if budget.expired() or budget.sessions <= 0:
+            break
+        found = "; ".join(r.summary for r in done)
+        more = await sessions.propose(
+            ctx.user_id, ctx.goal, ctx.profile, keys, tried=tried, past=f"{past}\n- {found}"
+        )
+        extra = sessions.round_plan(plan, more)
+        if not extra.missions:
+            break
+        tried += [m.brief["objective"] for m in extra.missions]
+        plan = plan.model_copy(update={"missions": [*plan.missions, *extra.missions]})
+        results.update(await run_plan(db, plan_id=plan_id, plan=extra, ctx=ctx, emitter=emitter))
+    return plan
+
+
+async def _next_steps(
+    user_id: uuid.UUID,
+    goal: dict[str, Any],
+    keys: Any,
+    plan: Any,
+    results: dict[str, MissionResult],
+    tried: list[str],
+) -> list[dict[str, Any]]:
+    found = [
+        f"{i['kind']}: {i['name']}" + (f" ({i['why']})" if i.get("why") else "")
+        for r in _session_results(plan, results)
+        for i in r.items
+    ]
+    suggested = await sessions.suggest(user_id, goal, keys, found=found, tried=tried)
+    return [s.model_dump() for s in suggested]
+
+
 class SearchAlreadyRunning(Exception):
     """Another search for this goal holds the match run; this plan stops."""
 
@@ -310,6 +397,16 @@ async def execute(
             request=request,
             handed_off=api_run_id is not None,
         )
+        budget = RunBudget()
+        tried: list[str] = []
+        past = await _past(db, user_id, goal_id)
+        if settings.research_sessions_enabled:
+            asked = [request[:300]] if request and len(request) >= 8 else []
+            proposed = await sessions.propose(
+                user_id, goal, pack.profile, tools.keys, tried=asked, past=past, request=request
+            )
+            tried = (asked + proposed)[: sessions.MAX_OBJECTIVES]
+            plan = validate_plan(sessions.with_sessions(plan, tried), allow_handoff_only=True)
         await repository.start_plan(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
         )
@@ -326,18 +423,36 @@ async def execute(
             plan_id=plan_id,
             redis=log.redis,
             keys=tools.keys,
+            budget=budget,
         )
         results = await run_plan(db, plan_id=plan_id, plan=plan, ctx=ctx, emitter=emitter)
+        if settings.research_sessions_enabled:
+            plan = await _more_rounds(
+                db,
+                plan=plan,
+                results=results,
+                tried=tried,
+                plan_id=plan_id,
+                ctx=ctx,
+                emitter=emitter,
+                keys=tools.keys,
+                past=past,
+            )
         status, error_code = outcome_of(results, {m.id for m in plan.missions if m.agent in SAVERS})
-        outcome = outcome_line(plan, results)
+        outcome = outcome_line(plan, results) + _session_line(plan, results)
         summaries = {k: r.summary for k, r in results.items()}
+        next_steps = (
+            await _next_steps(user_id, goal, tools.keys, plan, results, tried)
+            if settings.research_sessions_enabled
+            else []
+        )
         await memory_repository.add_episode(
             db,
             user_id=user_id,
             goal_id=goal_id,
             plan_id=plan_id,
             summary="; ".join(f"{k}: {v}" for k, v in summaries.items()),
-            outcome={"status": status, **summaries},
+            outcome={"status": status, **summaries, "tried": tried, "suggestions": next_steps},
         )
     except SearchAlreadyRunning:
         status, error_code = "cancelled", "search_running"

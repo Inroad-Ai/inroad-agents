@@ -1,0 +1,168 @@
+"""A research session: one free objective, a few tools over the live web and our data,
+and findings kept only when their quote is on a page the session read. What it keeps is
+saved where the journey reads it, and the web facts join the shared pool."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from app.agents.session import agent as session
+from app.catalog.base import MissionContext
+from app.executor.budget import RunBudget
+from tests.runtime.fakes import FakeApi, FakeSourcing
+from tests.runtime.test_concierge import ScriptedModel
+
+PAGE = (
+    "Volt Grid builds batteries for data centres. Ana Climate founded Volt Grid in Berlin "
+    "and is hiring engineers across Germany."
+)
+
+
+class _Web(FakeSourcing):
+    def __init__(self) -> None:
+        super().__init__()
+        self.searches: list[str] = []
+        self.reads: list[str] = []
+        self.pooled: list[dict[str, Any]] = []
+
+    async def web_search(self, query: str, max_results: int = 8) -> dict[str, Any]:
+        self.searches.append(query)
+        return {
+            "results": [
+                {"url": "https://voltgrid.example/about", "title": "About", "description": "Volt"}
+            ],
+            "unavailable": False,
+        }
+
+    async def read_page(self, url: str) -> dict[str, Any]:
+        self.reads.append(url)
+        return {"url": url, "title": "Volt Grid", "text": PAGE, "outcome": "read"}
+
+    async def save_findings(self, findings: list[dict[str, Any]]) -> dict[str, Any]:
+        self.pooled.extend(findings)
+        return {"accepted": len(findings), "rejected": 0}
+
+
+class _Api(FakeApi):
+    def __init__(self, goal_id: uuid.UUID) -> None:
+        super().__init__(goal_id)
+        self.people: list[dict[str, Any]] = []
+
+    async def found_people(self, user_id: Any, goal_id: Any, people: list[dict[str, Any]]) -> int:
+        self.people.extend(people)
+        return len(people)
+
+
+def _ctx(journey: str, budget: RunBudget | None = None) -> tuple[MissionContext, _Web, _Api]:
+    goal_id = uuid.uuid4()
+    web, api = _Web(), _Api(goal_id)
+    ctx = MissionContext(
+        user_id=uuid.uuid4(),
+        goal={"id": str(goal_id), "journey": journey, "title": "Meet climate founders"},
+        profile={},
+        saved_domains=frozenset(),
+        sourcing=web,  # type: ignore[arg-type]
+        api=api,  # type: ignore[arg-type]
+        budget=budget or RunBudget(),
+    )
+    return ctx, web, api
+
+
+def _call(name: str, args: dict[str, Any], id: str) -> AIMessage:
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": id}])
+
+
+def _script(findings: list[dict[str, Any]]) -> list[AIMessage]:
+    return [
+        _call("web_search", {"query": "climate founders Berlin"}, "c1"),
+        _call("read_page", {"url": "https://voltgrid.example/about"}, "c2"),
+        _call("report", {"findings": findings}, "c3"),
+    ]
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> Any:
+    def use(script: list[AIMessage]) -> None:
+        async def _model(ctx: MissionContext) -> ScriptedModel:
+            return ScriptedModel(script=script)
+
+        monkeypatch.setattr(session, "_model", _model)
+
+    return use
+
+
+GOOD_PERSON = {
+    "kind": "person",
+    "name": "Ana Climate",
+    "org": "Volt Grid",
+    "title": "Founder",
+    "why": "Builds batteries in Berlin",
+    "quote": "Ana Climate founded Volt Grid in Berlin",
+    "url": "https://voltgrid.example/about",
+}
+GOOD_COMPANY = {
+    "kind": "company",
+    "name": "Volt Grid",
+    "domain": "voltgrid.example",
+    "why": "Hiring engineers in Germany",
+    "quote": "Volt Grid builds batteries for data centres",
+    "url": "https://voltgrid.example/about",
+}
+
+
+async def test_findings_are_kept_only_with_a_quote_on_a_page_the_session_read(model):
+    ctx, web, api = _ctx("meet_people")
+    model(
+        _script(
+            [
+                GOOD_PERSON,
+                {**GOOD_PERSON, "name": "Made Up", "quote": "Made Up founded Volt Grid"},
+                {**GOOD_PERSON, "url": "https://never-read.example/", "name": "Ana Climate"},
+                # The quote is on the page but never names the person.
+                {**GOOD_PERSON, "name": "Bo Nobody", "quote": "builds batteries for data centres"},
+            ]
+        )
+    )
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    assert [i["name"] for i in result.items] == ["Ana Climate"]
+    assert [p["name"] for p in api.people] == ["Ana Climate"]
+    assert web.reads == ["https://voltgrid.example/about"]
+
+
+async def test_companies_join_the_pool_and_a_founder_goal(model):
+    ctx, web, api = _ctx("founder")
+    model(_script([GOOD_COMPANY]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
+
+    assert [f["name"] for f in web.pooled] == ["Volt Grid"]
+    assert [m["domain"] for m in api.saved] == ["voltgrid.example"]
+    assert api.saved[0]["match_source"] == "agents"
+    assert result.extra["companies"] == 1
+
+
+async def test_a_job_search_goal_keeps_its_own_say_over_what_it_shows(model):
+    ctx, web, api = _ctx("job_seeker")
+    model(_script([GOOD_COMPANY]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery firms"), [])
+
+    # Pooled for everyone, listed as a result, but not put on the goal unjudged.
+    assert [f["name"] for f in web.pooled] == ["Volt Grid"]
+    assert api.saved == [] and len(result.items) == 1
+
+
+async def test_a_spent_allowance_stops_the_search_not_the_session(model):
+    ctx, web, api = _ctx("meet_people", RunBudget(searches=0))
+    model(_script([]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    assert web.searches == []
+    assert result.items == [] and not result.failed

@@ -1,0 +1,185 @@
+"""The super agent's research sessions: the model proposes objectives, code adds them
+beside the journey's own required missions, a review round runs when little came back,
+and what was tried is kept so the next run does not repeat it."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from app.catalog.plan import InvalidPlan, MissionSpec, PlanSpec, validate_plan
+from app.journeys.playbooks import default_plan
+from app.llm.registry import NoUserKeys
+from app.planner import sessions
+
+GOAL = {"id": "g", "journey": "meet_people", "title": "Meet climate founders", "intent": {}}
+
+
+def _ids(plan: PlanSpec) -> list[str]:
+    return [m.id for m in plan.missions]
+
+
+def test_sessions_run_beside_the_required_missions_and_before_the_writers():
+    base = default_plan(GOAL, {}, handed_off=True)
+
+    plan = sessions.with_sessions(base, ["Find climate founders in Berlin", "Find climate events"])
+
+    assert [m.agent for m in plan.missions] == [
+        "people_search",
+        "research_session",
+        "research_session",
+        "outreach_handoff",
+    ]
+    assert len(set(_ids(plan))) == 4
+    handoff = plan.missions[-1]
+    # People the sessions save are written to too, once they are done.
+    assert {m.id for m in plan.missions if m.agent == "research_session"} <= set(handoff.after)
+    validate_plan(plan, allow_handoff_only=True)
+
+
+def test_the_required_missions_are_never_dropped_or_changed():
+    base = default_plan(GOAL, {}, handed_off=True)
+    plan = sessions.with_sessions(base, ["Find climate founders in Berlin"])
+    required = [m for m in plan.missions if m.agent != "research_session"]
+    assert [(m.id, m.agent) for m in required] == [(m.id, m.agent) for m in base.missions]
+
+
+def test_no_more_than_six_sessions_in_a_plan():
+    base = default_plan(GOAL, {}, handed_off=True)
+    objectives = [f"Look into climate topic number {i}" for i in range(9)]
+
+    plan = sessions.with_sessions(base, objectives)
+
+    assert sum(m.agent == "research_session" for m in plan.missions) == 6
+    too_many = PlanSpec(
+        missions=[
+            MissionSpec(id=f"m{i}", agent="research_session", brief={"objective": objectives[i]})
+            for i in range(7)
+        ]
+    )
+    with pytest.raises(InvalidPlan):
+        validate_plan(too_many)
+
+
+def test_a_round_adds_only_new_sessions_with_fresh_ids():
+    base = sessions.with_sessions(default_plan(GOAL, {}, handed_off=True), ["Find founders first"])
+
+    more = sessions.round_plan(base, ["Find founders second"])
+
+    assert [m.agent for m in more.missions] == ["research_session"]
+    assert more.missions[0].id not in _ids(base)
+
+
+class _Model:
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+
+    async def ainvoke(self, prompt: str) -> Any:
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+async def _propose(monkeypatch, answer, tried=()):
+    async def choose(*a: Any, **k: Any) -> Any:
+        return object()
+
+    monkeypatch.setattr(sessions, "resolve", choose)
+    monkeypatch.setattr(sessions, "structured", lambda choice, schema: _Model(answer))
+    return await sessions.propose(uuid.uuid4(), GOAL, {}, NoUserKeys(), tried=list(tried), past="")
+
+
+async def test_objectives_are_cleaned_and_repeats_dropped(monkeypatch):
+    answer = sessions.ObjectiveList(
+        objectives=[
+            "  Find climate founders in Berlin ",
+            "find climate founders in berlin",
+            "Already tried this exact search",
+            "short",
+        ]
+    )
+
+    got = await _propose(monkeypatch, answer, tried=["Already tried this exact search"])
+
+    assert got == ["Find climate founders in Berlin"]
+
+
+async def test_a_model_failure_means_no_sessions_not_a_failed_run(monkeypatch):
+    assert await _propose(monkeypatch, RuntimeError("boom")) == []
+
+
+# --- a whole run -----------------------------------------------------------------
+
+from sqlalchemy import select  # noqa: E402
+
+from app.agents.session import agent as session_agent  # noqa: E402
+from app.memory.models import Episode  # noqa: E402
+from app.runs.models import Mission  # noqa: E402
+from tests.runtime.test_concierge import ScriptedModel  # noqa: E402
+from tests.runtime.test_journey_runs import _Api, _execute, _goal, _tools  # noqa: E402
+
+
+async def test_a_run_reviews_and_tries_again_when_little_came_back(db_session, log, monkeypatch):
+    goal_id = uuid.uuid4()
+    api = _Api(_goal("freelance", goal_id))
+    _tools(monkeypatch, api)
+    asked: list[list[str]] = []
+    rounds = [["First look at climate firms"], ["Second look at battery firms"], ["Third look"]]
+
+    async def propose(user_id, goal, profile, resolver, *, tried, past, request=None):
+        asked.append(list(tried))
+        return rounds.pop(0) if rounds else []
+
+    async def suggest(user_id, goal, resolver, *, found, tried):
+        return [sessions.Suggestion(label="Look at funding", reason="r" * 5, objective="x" * 12)]
+
+    async def model(ctx):
+        return ScriptedModel(script=[AIMessage("", tool_calls=[_report_call()])])
+
+    monkeypatch.setattr(sessions, "propose", propose)
+    monkeypatch.setattr(sessions, "suggest", suggest)
+    monkeypatch.setattr(session_agent, "_model", model)
+
+    status, finished, plan = await _execute(db_session, log, uuid.uuid4(), goal_id)
+
+    assert status == "completed", finished.summary
+    # Nothing grounded came back, so each review round asked again, knowing what was tried.
+    assert asked[0] == [] and asked[1] == ["First look at climate firms"]
+    agents = (
+        await db_session.scalars(
+            select(Mission.agent).where(Mission.plan_id == uuid.UUID(finished.plan_id))
+        )
+    ).all()
+    assert agents.count("research_session") == 3
+    episode = await db_session.scalar(
+        select(Episode).where(Episode.plan_id == uuid.UUID(finished.plan_id))
+    )
+    assert episode.outcome["suggestions"][0]["label"] == "Look at funding"
+
+
+def _report_call() -> dict[str, Any]:
+    return {"name": "report", "args": {"findings": []}, "id": "r1"}
+
+
+async def test_a_run_without_sessions_is_the_playbook_as_before(db_session, log, monkeypatch):
+    goal_id = uuid.uuid4()
+    api = _Api(_goal("freelance", goal_id))
+    _tools(monkeypatch, api)
+
+    async def none(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(sessions, "propose", none)
+    monkeypatch.setattr(sessions, "suggest", none)
+
+    status, finished, plan = await _execute(db_session, log, uuid.uuid4(), goal_id)
+
+    agents = (
+        await db_session.scalars(
+            select(Mission.agent).where(Mission.plan_id == uuid.UUID(finished.plan_id))
+        )
+    ).all()
+    assert status == "completed" and "research_session" not in agents
