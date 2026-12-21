@@ -31,9 +31,11 @@ class ConnectorUnavailable(RuntimeError):
     """The service could not be reached or kept failing. Never carries the
     upstream body, which can echo user data or internals; only its status."""
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
+    def __init__(self, message: str, *, status: int | None = None, code: str = "") -> None:
         super().__init__(message)
         self.status = status
+        # The callee's error code, safe to act on; never its message.
+        self.code = code
 
 
 class _Retryable(Exception):

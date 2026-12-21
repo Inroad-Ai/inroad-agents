@@ -36,8 +36,8 @@ class WorkerSettings:
         founder_brief_job,
         industry_job,
     ]
-    # A plan's lease is 15 minutes; the job may not outlive it.
-    job_timeout = 15 * 60
+    # A plan's lease is 25 minutes (app/runs/repository.py); the job may not outlive it.
+    job_timeout = 25 * 60
     cron_jobs = [cron_job(), delete_old_conversations_cron(), requeue_projects_cron()]
     on_startup = _on_startup
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

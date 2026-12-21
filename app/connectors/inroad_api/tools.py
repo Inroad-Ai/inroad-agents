@@ -22,6 +22,13 @@ class SendRefused(Exception):
         self.code = code
 
 
+def _error_code(response: Any) -> str:
+    try:
+        return str((response.json().get("error") or {}).get("code") or "")[:60]
+    except ValueError:
+        return ""
+
+
 class DraftRejected(Exception):
     """The message broke a rule; `reason` says which, so it can be written again."""
 
@@ -60,7 +67,9 @@ class InroadApi:
         response = await self._client.request(method, path, scope=scope, headers=headers, **kwargs)
         if response.status_code >= 400:
             raise ConnectorUnavailable(
-                f"inroad-api answered {response.status_code}", status=response.status_code
+                f"inroad-api answered {response.status_code}",
+                status=response.status_code,
+                code=_error_code(response),
             )
         return response.json() if response.content else None
 
@@ -485,3 +494,42 @@ class InroadApi:
             json={"user_id": str(user_id), "status": status, "error_code": error_code},
             idempotent=True,
         )
+
+    async def _open_run(self, path: str, **params: Any) -> uuid.UUID:
+        body = await self._json("POST", path, scope=WRITE, params=params or None)
+        return uuid.UUID(str(body["run_id"]))
+
+    async def open_founder_run(self, user_id: uuid.UUID, goal_id: Any) -> uuid.UUID:
+        """A customer search agents works on itself, already handed off."""
+        return await self._open_run(f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs")
+
+    async def open_meet_people_run(
+        self, user_id: uuid.UUID, goal_id: Any, *, find_more: bool = False
+    ) -> uuid.UUID:
+        return await self._open_run(
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/meet-people/runs",
+            **({"find_more": "true"} if find_more else {}),
+        )
+
+    def _meet_stage(self, user_id: Any, goal_id: Any, run_id: Any) -> str:
+        return (
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/meet-people/runs/{run_id}/stages/search"
+        )
+
+    async def start_meet_people_stage(self, user_id: uuid.UUID, goal_id: Any, run_id: Any) -> None:
+        await self._json("POST", self._meet_stage(user_id, goal_id, run_id), scope=WRITE)
+
+    async def meet_people_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "GET", self._meet_stage(user_id, goal_id, run_id), scope=READ
+        )
+        return result
+
+    async def goal_results(self, user_id: uuid.UUID, goal_id: Any) -> dict[str, Any]:
+        """The goal's latest search and what it found; never an email address."""
+        result: dict[str, Any] = await self._json(
+            "GET", f"/internal/v1/users/{user_id}/goals/{goal_id}/results", scope=READ
+        )
+        return result

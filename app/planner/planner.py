@@ -35,6 +35,9 @@ async def make_plan(
     if handed_off and goal.get("journey") in HANDED_OFF:
         # inroad-api's pipeline stages run in their fixed order; there is nothing to plan.
         return validate_plan(fallback, allow_handoff_only=True), "playbook"
+    if goal.get("journey") == "explore" and request is None:
+        # One map is the whole job; there is nothing to choose.
+        return validate_plan(fallback, allow_handoff_only=True), "playbook"
     try:
         choice = await resolve(user_id, AgentRole.PLANNER, resolver)
         prompt = load_prompt(

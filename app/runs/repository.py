@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.plan import PlanSpec
 from app.runs.models import Artifact, Mission, Plan
 
-LEASE = timedelta(minutes=15)
+LEASE = timedelta(minutes=25)
 
 
 async def delete_for_user(db: AsyncSession, user_id: uuid.UUID) -> int:

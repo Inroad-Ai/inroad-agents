@@ -209,6 +209,7 @@ async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(db_s
 
     tools = _Tools()
     tools.api.research_reads = 2
+
     async def brief(*args, **kwargs):
         raise NotSupported("brief")  # an inroad-api without the writer's routes
 
