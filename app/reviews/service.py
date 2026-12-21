@@ -33,7 +33,11 @@ QUIET_DAYS = 7
 FOLLOW_UPS_PER_DAY = 3
 _REVIEW_THREADS = uuid.UUID("6f1c2a54-2b0e-4c55-9d7e-3f8a1b2c4d5e")
 
-Writer = Callable[..., Awaitable[Any]]
+# (goal_id, person_id, sequence_index) -> the written message.
+Writer = Callable[[str, str, int], Awaitable[Any]]
+# Journeys whose first messages the review proposes itself: inroad-api's daily
+# drafts are job hunting's.
+_PROPOSES_FIRSTS = ("founder", "meet_people")
 
 
 def review_thread_id(user_id: uuid.UUID, day: date) -> str:
@@ -60,6 +64,8 @@ async def review(
     now = datetime.now(UTC)
     notes = []
     cards: list[dict[str, Any]] = []
+    # With nightly drafting on, inroad-api writes the day's first messages.
+    nightly = bool(context.get("nightly_drafts"))
     for goal, drafts_wanted in zip(goals, DRAFTS_BY_RANK, strict=False):
         goal_id = uuid.UUID(str(goal["id"]))
         last = await runs_repository.latest_plan_at(db, user_id=user_id, goal_id=goal_id)
@@ -75,20 +81,23 @@ async def review(
                 capability=capability,
             )
         try:
-            drafts = await api.draft_today(user_id, goal_id, drafts_wanted)
+            drafts = [] if nightly else await api.draft_today(user_id, goal_id, drafts_wanted)
         except ConnectorUnavailable as exc:
             logger.warning("review.drafts_failed", extra={"extra_fields": exception_fields(exc)})
             drafts = []
         proposed = 0
-        if redis is not None and write is not None and goal.get("journey") == "founder":
-            # inroad-api's drafting is written for job hunting; founders get the agents writer.
+        if (
+            redis is not None
+            and write is not None
+            and goal.get("journey") in _PROPOSES_FIRSTS
+            and not nightly
+        ):
             firsts = await _first_messages(
                 redis,
                 api,
                 write,
                 user_id=user_id,
                 goal=goal,
-                profile=context.get("profile"),
                 limit=drafts_wanted,
             )
             cards += firsts
@@ -104,7 +113,6 @@ async def review(
                 write,
                 user_id=user_id,
                 goal=goal,
-                profile=context.get("profile"),
                 room=FOLLOW_UPS_PER_DAY
                 - sum(c["event"]["type"] == "approval.required" for c in cards),
             )
@@ -140,12 +148,10 @@ async def _follow_ups(
     *,
     user_id: uuid.UUID,
     goal: dict[str, Any],
-    profile: Any,
     room: int,
 ) -> list[dict[str, Any]]:
-    """For each quiet sent message: a follow-up written from the earlier
-    message and the company's research, shown with a card that sends it only
-    if the person approves."""
+    """For each quiet sent message: a follow-up, shown with a card that sends it
+    only if the person approves."""
     if room <= 0:
         return []
     try:
@@ -156,20 +162,8 @@ async def _follow_ups(
     cards: list[dict[str, Any]] = []
     for thread in quiet[:room]:
         try:
-            brief = await api.company_brief(user_id, goal["id"], thread["domain"])
             message = await write(
-                sender={
-                    "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
-                    "profile": profile,
-                },
-                company={k: v for k, v in brief.items() if k != "people"},
-                person={"name": thread["person_name"], "title": thread.get("person_title")},
-                angle="",
-                earlier={
-                    "subject": thread["last_subject"],
-                    "body": thread["last_body"],
-                    "days_ago": thread["days_quiet"],
-                },
+                str(goal["id"]), str(thread["person_id"]), thread["next_sequence"]
             )
         except Exception as exc:  # noqa: BLE001 - one failed follow-up must not stop the review
             logger.warning("review.follow_up_failed", extra={"extra_fields": exception_fields(exc)})
@@ -180,7 +174,7 @@ async def _follow_ups(
             goal=goal,
             person_id=str(thread["person_id"]),
             person_name=thread["person_name"],
-            company=thread.get("company_name") or thread["domain"],
+            company=thread.get("company_name") or thread.get("domain") or thread["person_name"],
             sequence=thread["next_sequence"],
             message=message,
             title=f"Send this follow-up to {thread['person_name']}?",
@@ -197,11 +191,10 @@ async def _first_messages(
     *,
     user_id: uuid.UUID,
     goal: dict[str, Any],
-    profile: Any,
     limit: int,
 ) -> list[dict[str, Any]]:
-    """A first message to each saved customer whose buyer has an email and no
-    message yet, shown with a card that sends it only if the person approves."""
+    """A first message to each person with an email and no message yet, shown
+    with a card that sends it only if the person approves."""
     try:
         fresh = await api.fresh_contacts(user_id, goal["id"], limit)
     except ConnectorUnavailable as exc:
@@ -210,17 +203,7 @@ async def _first_messages(
     cards: list[dict[str, Any]] = []
     for contact in fresh:
         try:
-            brief = await api.company_brief(user_id, goal["id"], contact["domain"])
-            message = await write(
-                sender={
-                    "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
-                    "profile": profile,
-                },
-                company={k: v for k, v in brief.items() if k != "people"},
-                person={"name": contact["person_name"], "title": contact.get("person_title")},
-                angle="",
-                earlier=None,
-            )
+            message = await write(str(goal["id"]), str(contact["person_id"]), 0)
         except Exception as exc:  # noqa: BLE001 - one failed message must not stop the review
             logger.warning("review.first_failed", extra={"extra_fields": exception_fields(exc)})
             continue
@@ -230,7 +213,7 @@ async def _first_messages(
             goal=goal,
             person_id=str(contact["person_id"]),
             person_name=contact["person_name"],
-            company=contact.get("company_name") or contact["domain"],
+            company=contact.get("company_name") or contact.get("domain") or contact["person_name"],
             sequence=0,
             message=message,
             title=f"Send this first message to {contact['person_name']}?",

@@ -9,6 +9,7 @@ import json
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 
 from langchain_core.tools import BaseTool, StructuredTool
@@ -16,8 +17,9 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.concierge import preferences
-from app.agents.concierge.drafts import DraftNotWritten, written_by_api
-from app.agents.message_writer import agent as message_writer
+from app.agents.concierge.drafts import MAX_ANGLE_CHARS, DraftNotWritten, written_by_api
+from app.agents.outreach_writer import agent as outreach_writer
+from app.connectors.inroad_api.tools import DraftRefused, NotSupported
 from app.context.builder import ContextPack
 from app.conversations import approvals
 from app.core.deps import Tools
@@ -458,6 +460,23 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             )
         return _clip({"outcome": outcome, "people": brief.get("people", [])})
 
+    async def _write(goal_id: str, person_id: str, angle: str) -> tuple[str, str]:
+        """(subject, body) held for the card: the person decides whether it goes."""
+        choose = partial(resolve, d.user_id, AgentRole.WRITER, d.tools.keys)
+        try:
+            written = await outreach_writer.write(
+                d.tools.api,
+                choose,
+                d.user_id,
+                goal_id,
+                person_id,
+                angle=angle[:MAX_ANGLE_CHARS],
+                hold=True,
+            )
+        except NotSupported:
+            return await written_by_api(d.tools.api, d.user_id, goal_id, person_id, angle)
+        return written.subject, written.body
+
     async def write_message(domain: str, person_id: str, angle: str = "") -> str:
         """Write a first message to one person at a researched company, from the
         person's point of view and grounded in the research. It is shown in the
@@ -471,32 +490,18 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         if person is None:
             return "No such person at that company; research it or look people up first."
         async with d.emitter.tool("write_message", "Writing the message", person["name"]) as tool:
-            goal = d.pack.goal(gid) or {}
-            if goal.get("journey") == "founder":
-                # inroad-api's drafting is written for job hunting; founders get the agents writer.
-                choice = await resolve(d.user_id, AgentRole.WRITER, d.tools.keys)
-                sender = {
-                    "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
-                    "profile": d.pack.profile,
-                    "facts": [{k: f[k] for k in ("key", "value")} for f in d.pack.facts],
-                }
-                company = {k: v for k, v in brief.items() if k != "people"}
-                message = await message_writer.write(
-                    choice, sender=sender, company=company, person=person, angle=angle
-                )
-            else:
-                try:
-                    message = await written_by_api(d.tools.api, d.user_id, gid, person_id, angle)
-                except DraftNotWritten as reason:
-                    tool.done("No draft written")
-                    return str(reason)
+            try:
+                subject, body = await _write(gid, person_id, angle)
+            except (DraftRefused, DraftNotWritten) as reason:
+                tool.done("No draft written")
+                return reason.message if isinstance(reason, DraftRefused) else str(reason)
             tool.done("Draft ready")
         await d.emitter.emit(
             BlockEvent(
                 block={
                     "kind": "draft",
-                    "subject": message.subject,
-                    "body": message.body,
+                    "subject": subject,
+                    "body": body,
                     "personName": person["name"],
                     "company": brief.get("name") or domain,
                 }
@@ -510,8 +515,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                     "person_id": person_id,
                     "person_name": person["name"],
                     "sequence_index": 0,
-                    "subject": message.subject,
-                    "body": message.body,
+                    "subject": subject,
+                    "body": body,
                 },
                 f"Send this message to {person['name']}?",
                 "It goes from your Gmail exactly as written. Not now keeps it in Review"

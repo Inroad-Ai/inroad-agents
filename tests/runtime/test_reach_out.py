@@ -9,8 +9,8 @@ from typing import Any
 
 from app.agents.concierge import tools as concierge_tools
 from app.agents.concierge.tools import TurnDeps, build_tools
-from app.agents.message_writer.agent import Message
-from app.connectors.inroad_api.tools import SendRefused
+from app.agents.outreach_writer.agent import Written
+from app.connectors.inroad_api.tools import DraftRefused, NotSupported, SendRefused
 from app.context.builder import ContextPack
 from app.conversations import approvals
 from app.streaming.emitter import Emitter
@@ -127,15 +127,11 @@ async def test_researching_a_company_streams_its_steps_and_returns_what_was_foun
 
 
 async def _written(db_session, redis, log, monkeypatch, key: str):
-    async def write(choice, **kwargs):
-        assert kwargs["person"]["name"] == "Eva Example"
-        return Message(subject="WAIVS and impact tech", body="Hi Eva, ...")
+    async def write(api, choose, user_id, goal_id, person_id, **kwargs):
+        assert person_id == PERSON and kwargs["hold"] is True
+        return Written("WAIVS and impact tech", "Hi Eva, ...", "held")
 
-    async def resolve(*args, **kwargs):
-        return object()
-
-    monkeypatch.setattr(concierge_tools.message_writer, "write", write)
-    monkeypatch.setattr(concierge_tools, "resolve", resolve)
+    monkeypatch.setattr(concierge_tools.outreach_writer, "write", write)
     tools = _Tools()
     tools.api.research_reads = 2
     deps = _deps(db_session, redis, log, key, tools)
@@ -213,6 +209,10 @@ async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(db_s
 
     tools = _Tools()
     tools.api.research_reads = 2
+    async def brief(*args, **kwargs):
+        raise NotSupported("brief")  # an inroad-api without the writer's routes
+
+    tools.api.outreach_brief = brief  # type: ignore[attr-defined]
     tools.api.start_outreach_draft = start  # type: ignore[attr-defined]
     tools.api.outreach_draft_run = run  # type: ignore[attr-defined]
     deps = _deps(db_session, redis, log, "turn:f1", tools)
@@ -238,3 +238,22 @@ def test_the_prompt_names_the_goal_the_person_is_viewing():
     pack = ContextPack(user_id=uuid.uuid4(), profile={}, goals=[goal], saved_domains=frozenset())
     text = _system_prompt(pack, [], None, focus_goal_id="g-1")
     assert "looking at: Software Engineer" in text
+
+
+async def test_a_message_the_checker_keeps_refusing_shows_no_card(
+    db_session, redis, log, monkeypatch
+):
+    async def refuse(*args, **kwargs):
+        raise DraftRefused("draft_not_usable", "We could not write a message that sticks.")
+
+    monkeypatch.setattr(concierge_tools.outreach_writer, "write", refuse)
+    tools = _Tools()
+    tools.api.research_reads = 2
+    deps = _deps(db_session, redis, log, "turn:refused", tools)
+    writer = next(t for t in build_tools(deps) if t.name == "write_message")
+
+    out = await writer.ainvoke({"domain": "4impact.vc", "person_id": PERSON})
+
+    assert "could not write a message" in out
+    events = await log.read_after("turn:refused", 0)
+    assert not [e for e in events if e.type == "approval.required"]

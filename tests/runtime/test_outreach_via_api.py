@@ -1,9 +1,8 @@
-"""Ask Inroad writes a job seeker's first message through inroad-api's own drafting, so
-the evidence checks apply. Founder goals keep the agents writer. Nothing is sent."""
+"""Against an inroad-api without the brief and submit routes, Ask Inroad writes the
+message through inroad-api's own drafting, so the evidence checks still apply."""
 
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 import pytest
@@ -11,6 +10,7 @@ import pytest
 from app.agents.concierge import drafts
 from app.agents.concierge.tools import build_tools
 from app.connectors.base import ConnectorUnavailable
+from app.connectors.inroad_api.tools import NotSupported
 from app.conversations import approvals
 from tests.runtime.test_reach_out import PERSON, _Api, _deps, _Tools
 
@@ -25,6 +25,9 @@ class _DraftApi(_Api):
         self.statuses = ["pending", "completed"]
         self.result: dict[str, Any] = {"drafts": [DRAFT, {**DRAFT, "channel": "linkedin"}]}
         self.refuse_start = False
+
+    async def outreach_brief(self, *args, **kwargs):
+        raise NotSupported("brief")
 
     async def start_outreach_draft(self, user_id, goal_id, person_id, *, angle=""):
         if self.refuse_start:
@@ -105,33 +108,6 @@ async def test_a_refused_start_is_a_plain_message_not_a_crash(db_session, redis,
     out = await writer.ainvoke({"domain": "4impact.vc", "person_id": PERSON})
 
     assert "could not be written" in out
-
-
-async def test_a_founder_goal_still_uses_the_agents_writer(db_session, redis, log, monkeypatch):
-    from app.agents.concierge import tools as concierge_tools
-    from app.agents.message_writer.agent import Message
-
-    called: list[str] = []
-
-    async def write(choice, **kwargs):
-        called.append("agents")
-        return Message(subject="s", body="b")
-
-    async def resolve(*args, **kwargs):
-        return object()
-
-    monkeypatch.setattr(concierge_tools.message_writer, "write", write)
-    monkeypatch.setattr(concierge_tools, "resolve", resolve)
-    api = _DraftApi()
-    tools = _Tools()
-    tools.api = api
-    deps = _deps(db_session, redis, log, "turn:a5", tools)  # the helper's goal is a founder's
-    writer = next(t for t in build_tools(deps) if t.name == "write_message")
-
-    await writer.ainvoke({"domain": "4impact.vc", "person_id": PERSON})
-
-    assert called == ["agents"] and api.started == []
-    assert uuid.UUID(str(deps.user_id))
 
 
 async def test_a_long_angle_is_clipped_to_what_inroad_api_accepts(db_session, redis, log):
