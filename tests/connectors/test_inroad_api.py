@@ -7,9 +7,10 @@ import json
 import uuid
 
 import httpx
+import pytest
 
 from app.connectors.inroad_api.client import InroadApiClient
-from app.connectors.inroad_api.tools import InroadApi
+from app.connectors.inroad_api.tools import DraftRefused, DraftRejected, InroadApi, NotSupported
 
 
 class _StubSigner:
@@ -105,3 +106,25 @@ async def test_a_job_search_run_is_opened_followed_and_profile_details_saved():
     ]
     assert json.loads(seen[3].content) == {"shifts": ["night"]}
     assert all(r.headers["X-Inroad-Capability"] == "cap-1" for r in seen)
+
+
+async def test_a_refused_message_says_why_and_an_old_api_is_told_apart():
+    answers = iter(
+        [
+            httpx.Response(422, json={"error": {"code": "draft_rejected", "message": "too long"}}),
+            httpx.Response(409, json={"error": {"code": "person_context_missing", "message": "x"}}),
+            httpx.Response(404, json={"error": {"code": "http_error", "message": "Not Found"}}),
+        ]
+    )
+    api = _api(lambda request: next(answers))
+    user, goal, person = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    with pytest.raises(DraftRejected) as rejected:
+        await api.submit_outreach(user, goal, person, 0, subject="s", message="m")
+    with pytest.raises(DraftRefused) as refused:
+        await api.outreach_brief(user, goal, person, 0)
+    with pytest.raises(NotSupported):
+        await api.outreach_brief(user, goal, person, 0)
+
+    assert rejected.value.reason == "too long"
+    assert refused.value.code == "person_context_missing"

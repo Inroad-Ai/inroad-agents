@@ -22,6 +22,28 @@ class SendRefused(Exception):
         self.code = code
 
 
+class DraftRejected(Exception):
+    """The message broke a rule; `reason` says which, so it can be written again."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class DraftRefused(Exception):
+    """No message may be written to this person now. `message` is inroad-api's
+    own wording for the person, `code` its reason."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.message = message
+
+
+class NotSupported(Exception):
+    """This inroad-api has no such route yet: use what worked before."""
+
+
 class InroadApi:
     """Every call carries the capability inroad-api minted for this turn or
     run; without it inroad-api acts for nobody."""
@@ -200,6 +222,61 @@ class InroadApi:
             "GET",
             f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/runs/{run_id}",
             scope=READ,
+        )
+        return result
+
+    async def _outreach(self, method: str, path: str, *, scope: str, **kwargs: Any) -> Any:
+        headers = {"X-Inroad-Capability": self._capability} if self._capability else None
+        response = await self._client.request(method, path, scope=scope, headers=headers, **kwargs)
+        if response.status_code < 400:
+            return response.json()
+        if response.status_code >= 500:
+            raise ConnectorUnavailable(
+                f"inroad-api answered {response.status_code}", status=response.status_code
+            )
+        error = response.json().get("error") or {}
+        code, message = str(error.get("code") or ""), str(error.get("message") or "")
+        if response.status_code == 404 and code in ("", "http_error"):
+            raise NotSupported(path)
+        if code == "draft_rejected":
+            raise DraftRejected(message)
+        raise DraftRefused(code, message)
+
+    def _person_path(self, user_id: Any, goal_id: Any, person_id: Any, step: int) -> str:
+        return f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/{step}"
+
+    async def outreach_brief(
+        self,
+        user_id: uuid.UUID,
+        goal_id: Any,
+        person_id: Any,
+        sequence_index: int,
+        angle: str = "",
+    ) -> dict[str, Any]:
+        """What the message may be written from. Holds the sender's background:
+        used for this one message, never kept."""
+        result: dict[str, Any] = await self._outreach(
+            "GET",
+            f"{self._person_path(user_id, goal_id, person_id, sequence_index)}/brief",
+            scope=READ,
+            params={"angle": angle} if angle else None,
+        )
+        return result
+
+    async def submit_outreach(
+        self,
+        user_id: uuid.UUID,
+        goal_id: Any,
+        person_id: Any,
+        sequence_index: int,
+        **message: Any,
+    ) -> dict[str, Any]:
+        """Checked and saved by inroad-api; see DraftRejected and DraftRefused."""
+        result: dict[str, Any] = await self._outreach(
+            "POST",
+            f"{self._person_path(user_id, goal_id, person_id, sequence_index)}/submit",
+            scope=WRITE,
+            json=message,
         )
         return result
 

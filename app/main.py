@@ -25,6 +25,7 @@ from app.founder_brief.router import router as founder_brief_router
 from app.health.router import router as health_router
 from app.industry.router import router as industry_router
 from app.journey_recommendation.router import router as journey_recommendation_router
+from app.outreach.router import router as outreach_router
 from app.projects.router import router as projects_router
 from app.reviews.router import router as reviews_router
 from app.runs.router import router as runs_router
@@ -68,6 +69,7 @@ def create_app() -> FastAPI:
     app.include_router(projects_router)
     app.include_router(conversations_router)
     app.include_router(tailor_router)
+    app.include_router(outreach_router)
     app.include_router(founder_brief_router)
     app.include_router(industry_router)
     app.include_router(journey_recommendation_router)
