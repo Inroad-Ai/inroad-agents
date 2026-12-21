@@ -198,24 +198,23 @@ async def test_a_refused_send_says_why(db_session, redis, log, monkeypatch):
     assert tools.api.sent == [] and "Gmail" in note and "Not sent" in note
 
 
-async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(
-    db_session, redis, log, monkeypatch
-):
-    """A message written while looking at the job search must not pitch the
-    founder goal's product, even though the founder goal ranks first."""
+async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(db_session, redis, log):
+    """A message written while looking at the job search must be drafted for that goal,
+    not the founder goal that ranks first."""
     seen: dict[str, Any] = {}
 
-    async def write(choice, *, sender, **kwargs):
-        seen["goal"] = sender["goal"]["title"]
-        return Message(subject="s", body="b")
+    async def start(user_id, goal_id, person_id, *, angle=""):
+        seen["goal"] = str(goal_id)
+        return {"id": "run-1"}
 
-    async def resolve(*args, **kwargs):
-        return object()
+    async def run(user_id, goal_id, person_id, run_id):
+        draft = {"channel": "email", "subject": "s", "body": "b"}
+        return {"status": "completed", "drafts": [draft]}
 
-    monkeypatch.setattr(concierge_tools.message_writer, "write", write)
-    monkeypatch.setattr(concierge_tools, "resolve", resolve)
     tools = _Tools()
     tools.api.research_reads = 2
+    tools.api.start_outreach_draft = start  # type: ignore[attr-defined]
+    tools.api.outreach_draft_run = run  # type: ignore[attr-defined]
     deps = _deps(db_session, redis, log, "turn:f1", tools)
     job = {
         "id": str(uuid.uuid4()),
@@ -229,7 +228,7 @@ async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(
 
     await writer.ainvoke({"domain": "4impact.vc", "person_id": PERSON})
 
-    assert seen["goal"] == "Software Engineer"
+    assert seen["goal"] == job["id"]
 
 
 def test_the_prompt_names_the_goal_the_person_is_viewing():
