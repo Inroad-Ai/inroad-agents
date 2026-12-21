@@ -358,3 +358,23 @@ async def test_starting_work_says_drafts_may_be_sent(db_session, redis, log, jou
 
     (card,) = [e for e in await log.read_after("turn:work", 0) if e.type == "approval.required"]
     assert "automatic sending" in card.block["detail"]
+
+
+async def test_nothing_is_saved_that_the_card_did_not_show(db_session, redis, log):
+    deps, propose = _tool(db_session, redis, log, "turn:full", _Tools(), "propose_goal")
+
+    await propose.ainvoke(
+        {
+            "journey": "meet_people",
+            "title": "Meet founders",
+            "who": "Climate founders " * 30,
+            "why": "advice and intros " * 40,
+            "where": ["Berlin", "Lahore"],
+        }
+    )
+
+    (card,) = [e for e in await log.read_after("turn:full", 0) if e.type == "approval.required"]
+    taken = await approvals.take(redis, user_id=deps.user_id, approval_id=card.approval_id)
+    intent = taken["payload"]["intent"]
+    for value in [intent["who"], intent["why"], *intent["where"]]:
+        assert value in card.block["detail"]

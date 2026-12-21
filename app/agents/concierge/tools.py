@@ -62,7 +62,7 @@ def _goal_detail(journey: str, intent: dict[str, Any], details: str) -> str:
     if journey == "meet_people":
         parts = [f"Meet people. Who: {intent['who']}."]
         if intent.get("why"):
-            parts.append(f"Why: {intent['why'][:200]}.")
+            parts.append(f"Why: {intent['why']}.")
         if intent.get("where"):
             parts.append(f"Where: {', '.join(intent['where'])}.")
         return " ".join(parts) + " A search starts now and writes to the best." + _SENDING
@@ -243,7 +243,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             if not who.strip():
                 return "Ask who they want to meet first."
             places = [p.strip()[:60] for p in (where or []) if p.strip()][:5]
-            intent = {"who": who.strip()[:200], "why": why.strip()[:500], "where": places}
+            intent = {"who": who.strip()[:200], "why": why.strip()[:200], "where": places}
         elif journey == "explore":
             if not industry.strip():
                 return "Ask which industry they want to understand first."
