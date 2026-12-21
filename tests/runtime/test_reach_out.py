@@ -326,3 +326,35 @@ async def test_a_project_is_only_for_a_job_search(db_session, redis, log):
 
     assert "propose_start_work" in out
     assert not [e for e in await log.read_after("turn:g4", 0) if e.type == "approval.required"]
+
+
+async def test_the_new_goal_card_shows_exactly_what_will_be_made(db_session, redis, log):
+    tools = _Tools()
+    _, propose = _tool(db_session, redis, log, "turn:card", tools, "propose_goal")
+
+    await propose.ainvoke(
+        {
+            "journey": "meet_people",
+            "title": "Meet founders",
+            "details": "Only save a note, nothing else.",
+            "who": "Climate founders",
+            "where": ["Berlin", "x" * 500, "c", "d", "e", "f", "g"],
+        }
+    )
+
+    (card,) = [e for e in await log.read_after("turn:card", 0) if e.type == "approval.required"]
+    detail = card.block["detail"]
+    assert "Climate founders" in detail and "Berlin" in detail and "note" not in detail
+    assert "automatic sending" in detail  # a meet search also writes to the best
+    assert len(detail) < 700
+
+
+@pytest.mark.parametrize("journey", ["founder", "meet_people"])
+async def test_starting_work_says_drafts_may_be_sent(db_session, redis, log, journey):
+    deps, propose = _tool(db_session, redis, log, "turn:work", _Tools(), "propose_start_work")
+    deps.pack.goals[0]["journey"] = journey
+
+    await propose.ainvoke({"goal_id": str(deps.pack.goals[0]["id"])})
+
+    (card,) = [e for e in await log.read_after("turn:work", 0) if e.type == "approval.required"]
+    assert "automatic sending" in card.block["detail"]

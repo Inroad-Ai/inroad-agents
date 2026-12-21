@@ -45,13 +45,31 @@ Shift = Literal[
 Section = Literal["identity", "story", "work", "offers", "constraints", "preferences", "private"]
 
 
+_SENDING = " Drafts go to Review, or are sent for you if you chose automatic sending."
 # What starting work on a goal does, per journey.
 _WORK = {
     "job_seeker": "Search for roles that fit and save the best companies to this goal.",
-    "founder": "Find customers for your product, a person at each, and draft the first messages.",
-    "meet_people": "Find people who fit and draft messages to the best of them.",
+    "founder": "Find customers for your product, a person at each, and draft first messages."
+    + _SENDING,
+    "meet_people": "Find people who fit and draft messages to the best of them." + _SENDING,
     "explore": "Map the industry: companies, roles and funding.",
 }
+
+
+def _goal_detail(journey: str, intent: dict[str, Any], details: str) -> str:
+    """The card shows what will be made, from the same values: never only the
+    model's own words about it."""
+    if journey == "meet_people":
+        parts = [f"Meet people. Who: {intent['who']}."]
+        if intent.get("why"):
+            parts.append(f"Why: {intent['why'][:200]}.")
+        if intent.get("where"):
+            parts.append(f"Where: {', '.join(intent['where'])}.")
+        return " ".join(parts) + " A search starts now and writes to the best." + _SENDING
+    if journey == "explore":
+        return f"Explore. Industry: {intent['industry']}."
+    label = "Job search" if journey == "job_seeker" else "Find customers"
+    return f"{label}. {details[:300]}".strip()
 
 
 @dataclass
@@ -224,7 +242,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         if journey == "meet_people":
             if not who.strip():
                 return "Ask who they want to meet first."
-            intent = {"who": who.strip()[:200], "why": why.strip()[:500], "where": where or []}
+            places = [p.strip()[:60] for p in (where or []) if p.strip()][:5]
+            intent = {"who": who.strip()[:200], "why": why.strip()[:500], "where": places}
         elif journey == "explore":
             if not industry.strip():
                 return "Ask which industry they want to understand first."
@@ -233,7 +252,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             "create_goal",
             {"journey": journey, "title": title[:120], "intent": intent},
             f"Add the goal: {title}",
-            details or who or industry or journey.replace("_", " "),
+            _goal_detail(journey, intent, details),
         )
 
     async def propose_goal_update(
