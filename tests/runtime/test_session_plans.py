@@ -237,3 +237,35 @@ async def test_the_latest_suggestions_of_a_goal_are_listed_for_its_owner_only(
 
     assert mine.json() == {"suggestions": [suggestion]}
     assert other.json() == {"suggestions": []}
+
+
+async def test_a_later_run_does_not_repeat_what_earlier_runs_tried(db_session, log, monkeypatch):
+    from app.memory import repository as memory
+
+    goal_id, user = uuid.uuid4(), uuid.uuid4()
+    api = _Api(_goal("freelance", goal_id))
+    _tools(monkeypatch, api)
+    await memory.add_episode(
+        db_session,
+        user_id=user,
+        goal_id=goal_id,
+        plan_id=None,
+        summary="earlier run",
+        outcome={"tried": ["Find climate founders in Berlin"]},
+    )
+    await db_session.commit()
+    asked: list[list[str]] = []
+
+    async def propose(user_id, goal, profile, resolver, *, tried, past, request=None):
+        asked.append(list(tried))
+        return []
+
+    async def none(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(sessions, "propose", propose)
+    monkeypatch.setattr(sessions, "suggest", none)
+
+    await _execute(db_session, log, user, goal_id, trigger="daily_review")
+
+    assert asked[0] == ["Find climate founders in Berlin"]

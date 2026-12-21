@@ -217,11 +217,15 @@ def _session_line(plan: Any, results: dict[str, MissionResult]) -> str:
     return f" Web research also found {', '.join(parts)}." if parts else ""
 
 
-async def _past(db: AsyncSession, user_id: uuid.UUID, goal_id: uuid.UUID | None) -> str:
+async def _past(
+    db: AsyncSession, user_id: uuid.UUID, goal_id: uuid.UUID | None
+) -> tuple[str, list[str]]:
+    """What earlier runs of this goal did, and the objectives they already tried."""
     if goal_id is None:
-        return ""
-    episodes = await memory_repository.goal_episodes(db, user_id=user_id, goal_id=goal_id, limit=3)
-    return "\n".join(f"- {e.summary}" for e in episodes)
+        return "", []
+    episodes = await memory_repository.goal_episodes(db, user_id=user_id, goal_id=goal_id, limit=5)
+    earlier = [t for e in episodes for t in e.outcome.get("tried", [])]
+    return "\n".join(f"- {e.summary}" for e in episodes[:3]), list(dict.fromkeys(earlier))
 
 
 async def _more_rounds(
@@ -400,15 +404,21 @@ async def execute(
             handed_off=api_run_id is not None,
         )
         budget = RunBudget()
-        tried: list[str] = []
-        past = await _past(db, user_id, goal_id)
+        past, tried = await _past(db, user_id, goal_id)
         if settings.research_sessions_enabled:
             asked = [request[:300]] if request and len(request) >= 8 else []
             proposed = await sessions.propose(
-                user_id, goal, pack.profile, tools.keys, tried=asked, past=past, request=request
+                user_id,
+                goal,
+                pack.profile,
+                tools.keys,
+                tried=[*tried, *asked],
+                past=past,
+                request=request,
             )
-            tried = (asked + proposed)[: sessions.MAX_OBJECTIVES]
-            plan = validate_plan(sessions.with_sessions(plan, tried), allow_handoff_only=True)
+            chosen = (asked + proposed)[: sessions.MAX_OBJECTIVES]
+            tried += chosen
+            plan = validate_plan(sessions.with_sessions(plan, chosen), allow_handoff_only=True)
         await repository.start_plan(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
         )
@@ -454,7 +464,12 @@ async def execute(
             goal_id=goal_id,
             plan_id=plan_id,
             summary="; ".join(f"{k}: {v}" for k, v in summaries.items()),
-            outcome={"status": status, **summaries, "tried": tried, "suggestions": next_steps},
+            outcome={
+                "status": status,
+                **summaries,
+                "tried": tried[-30:],
+                "suggestions": next_steps,
+            },
         )
     except SearchAlreadyRunning:
         status, error_code = "cancelled", "search_running"

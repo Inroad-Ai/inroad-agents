@@ -15,6 +15,7 @@ from app.agents.outreach_writer.agent import Written
 from app.connectors.inroad_api.tools import DraftRefused, NotSupported, SendRefused
 from app.context.builder import ContextPack
 from app.conversations import approvals
+from app.memory import repository as memory_repository
 from app.streaming.emitter import Emitter
 from tests.runtime.fakes import FakeApi, FakeSourcing
 
@@ -378,3 +379,30 @@ async def test_nothing_is_saved_that_the_card_did_not_show(db_session, redis, lo
     intent = taken["payload"]["intent"]
     for value in [intent["who"], intent["why"], *intent["where"]]:
         assert value in card.block["detail"]
+
+
+async def test_the_next_steps_a_run_suggested_are_read_back_with_the_results(
+    db_session, redis, log
+):
+    tools = _Tools()
+
+    async def goal_results(user_id, goal_id):
+        return {"status": "completed", "items": []}
+
+    tools.api.goal_results = goal_results  # type: ignore[attr-defined]
+    deps, read = _tool(db_session, redis, log, "turn:g5", tools, "get_results")
+    await memory_repository.add_episode(
+        db_session,
+        user_id=deps.user_id,
+        goal_id=uuid.UUID(str(deps.pack.goals[0]["id"])),
+        plan_id=None,
+        summary="s",
+        outcome={
+            "suggestions": [{"label": "Look at funding", "reason": "r", "objective": "o" * 9}]
+        },
+    )
+    await db_session.commit()
+
+    out = await read.ainvoke({})
+
+    assert "Look at funding" in out

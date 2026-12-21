@@ -101,8 +101,8 @@ class _Session:
         self.ctx = ctx
         self.budget: RunBudget = ctx.budget or RunBudget()
         self.pages: dict[str, str] = {}
-        # Sites a search returned: the only ones a page may be read on.
-        self.hosts: set[str] = set()
+        # The addresses a search returned: the only ones a page may be read at.
+        self.urls: set[str] = set()
         self.reported: list[dict[str, Any]] | None = None
 
     async def web_search(self, query: str) -> str:
@@ -112,7 +112,7 @@ class _Session:
         if found.get("unavailable"):
             return "Live web search is not available right now. Use our own data."
         results = found.get("results", [])[:8]
-        self.hosts |= {_host(r["url"]) for r in results}
+        self.urls |= {r["url"] for r in results}
         lines = [
             f"{i}. {r.get('title') or ''} | {r['url']} | {(r.get('description') or '')[:200]}"
             for i, r in enumerate(results, start=1)
@@ -120,8 +120,8 @@ class _Session:
         return "\n".join(lines) or "No results."
 
     async def read_page(self, url: str) -> str:
-        if not _plain(url) or _host(url) not in self.hosts:
-            return "Read only pages on sites that a search of yours returned, at a plain address."
+        if url not in self.urls or not _plain(url):
+            return "Read only the exact addresses a search of yours returned."
         if not self.budget.spend("reads"):
             return SPENT
         page = await self.ctx.sourcing.read_page(url)

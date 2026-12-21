@@ -587,6 +587,9 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             return "The person has no active goal."
         async with d.emitter.tool("get_results", "Reading what was found", "") as tool:
             found = await d.tools.api.goal_results(d.user_id, gid)
+            found["suggestions"] = await memory_repository.latest_suggestions(
+                d.db, user_id=d.user_id, goal_id=uuid.UUID(gid)
+            )
             tool.done(f"{len(found.get('items', []))} results")
         return _clip(found, limit=10000)
 
