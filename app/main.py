@@ -28,6 +28,7 @@ from app.journey_recommendation.router import router as journey_recommendation_r
 from app.outreach.router import router as outreach_router
 from app.projects.router import router as projects_router
 from app.reviews.router import router as reviews_router
+from app.runs.router import goal_router as goal_runs_router
 from app.runs.router import router as runs_router
 from app.streaming.log import EventLog
 from app.tailor.router import router as tailor_router
@@ -65,6 +66,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(users_router)
     app.include_router(runs_router)
+    app.include_router(goal_runs_router)
     app.include_router(reviews_router)
     app.include_router(projects_router)
     app.include_router(conversations_router)

@@ -9,11 +9,18 @@ from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage
+from sqlalchemy import select
 
+from app.agents.session import agent as session_agent
 from app.catalog.plan import InvalidPlan, MissionSpec, PlanSpec, validate_plan
 from app.journeys.playbooks import default_plan
 from app.llm.registry import NoUserKeys
+from app.memory.models import Episode
 from app.planner import sessions
+from app.runs import service as runs_service
+from app.runs.models import Mission
+from tests.runtime.test_concierge import ScriptedModel
+from tests.runtime.test_journey_runs import _Api, _execute, _goal, _tools
 
 GOAL = {"id": "g", "journey": "meet_people", "title": "Meet climate founders", "intent": {}}
 
@@ -113,14 +120,6 @@ async def test_a_model_failure_means_no_sessions_not_a_failed_run(monkeypatch):
 
 # --- a whole run -----------------------------------------------------------------
 
-from sqlalchemy import select  # noqa: E402
-
-from app.agents.session import agent as session_agent  # noqa: E402
-from app.memory.models import Episode  # noqa: E402
-from app.runs.models import Mission  # noqa: E402
-from tests.runtime.test_concierge import ScriptedModel  # noqa: E402
-from tests.runtime.test_journey_runs import _Api, _execute, _goal, _tools  # noqa: E402
-
 
 async def test_a_run_reviews_and_tries_again_when_little_came_back(db_session, log, monkeypatch):
     goal_id = uuid.uuid4()
@@ -183,3 +182,58 @@ async def test_a_run_without_sessions_is_the_playbook_as_before(db_session, log,
         )
     ).all()
     assert status == "completed" and "research_session" not in agents
+
+
+class _Arq:
+    def __init__(self) -> None:
+        self.jobs: list[tuple[Any, ...]] = []
+
+    async def enqueue_job(self, *args: Any, **kwargs: Any) -> None:
+        self.jobs.append(args)
+
+
+async def test_a_pressed_suggestion_starts_a_run_on_that_angle(db_session):
+    arq, user, goal = _Arq(), uuid.uuid4(), uuid.uuid4()
+
+    await runs_service.start(
+        db_session,
+        arq,  # type: ignore[arg-type]
+        user_id=user,
+        goal_id=goal,
+        run_id=None,
+        trigger="suggestion",
+        capability=None,
+        request="Find battery founders who spoke at events this year",
+    )
+
+    assert arq.jobs[0][-1] == "Find battery founders who spoke at events this year"
+
+
+async def test_the_latest_suggestions_of_a_goal_are_listed_for_its_owner_only(
+    api_client, db_session
+):
+    from app.memory import repository as memory
+
+    user, goal = uuid.uuid4(), uuid.uuid4()
+    suggestion = {
+        "label": "Look at funding",
+        "reason": "Two firms just raised",
+        "objective": "x" * 12,
+    }
+    await memory.add_episode(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        plan_id=None,
+        summary="s",
+        outcome={"suggestions": [suggestion]},
+    )
+    await db_session.commit()
+
+    mine = await api_client.get(f"/v1/goals/{goal}/suggestions", params={"user_id": str(user)})
+    other = await api_client.get(
+        f"/v1/goals/{goal}/suggestions", params={"user_id": str(uuid.uuid4())}
+    )
+
+    assert mine.json() == {"suggestions": [suggestion]}
+    assert other.json() == {"suggestions": []}

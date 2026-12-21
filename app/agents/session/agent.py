@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -33,6 +34,23 @@ SHOWN_CHARS = 5000
 SAVES_COMPANIES = frozenset({"founder", "explore", "general"})
 SAVES_PEOPLE = frozenset({"meet_people", "general"})
 SPENT = "The allowance for this is spent. Report what you have."
+# What of the person's profile a session may see: what a search needs, nothing that names them.
+PROFILE_FIELDS = ("target_roles", "skills", "location", "work_preference", "seniority")
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+
+
+def _plain(url: str) -> bool:
+    """A web address with nothing after the path: a page can ask for any address, and
+    a query string or fragment is how data would be carried out to it."""
+    parts = urlsplit(url)
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.hostname)
+        and not (parts.query or parts.fragment or parts.username or parts.password)
+    )
 
 
 class Brief(BaseModel):
@@ -83,6 +101,8 @@ class _Session:
         self.ctx = ctx
         self.budget: RunBudget = ctx.budget or RunBudget()
         self.pages: dict[str, str] = {}
+        # Sites a search returned: the only ones a page may be read on.
+        self.hosts: set[str] = set()
         self.reported: list[dict[str, Any]] | None = None
 
     async def web_search(self, query: str) -> str:
@@ -91,13 +111,17 @@ class _Session:
         found = await self.ctx.sourcing.web_search(query)
         if found.get("unavailable"):
             return "Live web search is not available right now. Use our own data."
+        results = found.get("results", [])[:8]
+        self.hosts |= {_host(r["url"]) for r in results}
         lines = [
             f"{i}. {r.get('title') or ''} | {r['url']} | {(r.get('description') or '')[:200]}"
-            for i, r in enumerate(found.get("results", [])[:8], start=1)
+            for i, r in enumerate(results, start=1)
         ]
         return "\n".join(lines) or "No results."
 
     async def read_page(self, url: str) -> str:
+        if not _plain(url) or _host(url) not in self.hosts:
+            return "Read only pages on sites that a search of yours returned, at a plain address."
         if not self.budget.spend("reads"):
             return SPENT
         page = await self.ctx.sourcing.read_page(url)
@@ -233,7 +257,7 @@ async def _save(ctx: MissionContext, kept: list[Finding]) -> dict[str, int]:
             "country": None,
         }
         for f in kept
-        if f.kind in ("company", "fact")
+        if f.kind == "fact" or (f.kind == "company" and _host(f.url) == (f.domain or "").lower())
     ]
     if pool:
         await ctx.sourcing.save_findings(pool)
@@ -270,7 +294,7 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
         "research_session",
         objective=brief.objective,
         goal=json.dumps({k: ctx.goal.get(k) for k in ("journey", "title", "intent")})[:2000],
-        profile=json.dumps(ctx.profile)[:1500],
+        profile=json.dumps({k: ctx.profile[k] for k in PROFILE_FIELDS if k in ctx.profile})[:1500],
     )
     await _loop(await _model(ctx), session, prompt.text, brief.objective)
     kept = ground(session.reported or [], session.pages)

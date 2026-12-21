@@ -46,6 +46,7 @@ async def start(
     run_id: uuid.UUID | None,
     trigger: str,
     capability: str | None,
+    request: str | None = None,
 ) -> uuid.UUID:
     plan = await repository.create_plan(
         db,
@@ -61,6 +62,7 @@ async def start(
         str(plan.id),
         str(user_id),
         Capability.wrap(capability),
+        request,
         _job_id=f"plan:{plan.id}",
     )
     return plan.id
