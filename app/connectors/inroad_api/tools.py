@@ -170,6 +170,39 @@ class InroadApi:
             json={"subject": subject, "body": body},
         )
 
+    async def start_outreach_draft(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        person_id: str,
+        *,
+        angle: str = "",
+    ) -> dict[str, Any]:
+        """Starts the first-message draft run inroad-api runs for the app itself, with its
+        evidence checks. Nothing is sent. `angle` is what the person asked it to be about."""
+        result: dict[str, Any] = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/0",
+            scope=WRITE,
+            json={"angle": angle},
+        )
+        return result
+
+    async def outreach_draft_run(
+        self,
+        user_id: uuid.UUID,
+        goal_id: uuid.UUID | str,
+        person_id: str,
+        run_id: str,
+    ) -> dict[str, Any]:
+        """The run's status, and its drafts once it has completed."""
+        result: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/runs/{run_id}",
+            scope=READ,
+        )
+        return result
+
     async def send_message(
         self,
         user_id: uuid.UUID,

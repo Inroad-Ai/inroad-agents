@@ -16,6 +16,7 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.concierge import preferences
+from app.agents.concierge.drafts import DraftNotWritten, written_by_api
 from app.agents.message_writer import agent as message_writer
 from app.context.builder import ContextPack
 from app.conversations import approvals
@@ -470,17 +471,25 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         if person is None:
             return "No such person at that company; research it or look people up first."
         async with d.emitter.tool("write_message", "Writing the message", person["name"]) as tool:
-            choice = await resolve(d.user_id, AgentRole.WRITER, d.tools.keys)
             goal = d.pack.goal(gid) or {}
-            sender = {
-                "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
-                "profile": d.pack.profile,
-                "facts": [{k: f[k] for k in ("key", "value")} for f in d.pack.facts],
-            }
-            company = {k: v for k, v in brief.items() if k != "people"}
-            message = await message_writer.write(
-                choice, sender=sender, company=company, person=person, angle=angle
-            )
+            if goal.get("journey") == "founder":
+                # inroad-api's drafting is written for job hunting; founders get the agents writer.
+                choice = await resolve(d.user_id, AgentRole.WRITER, d.tools.keys)
+                sender = {
+                    "goal": {k: goal.get(k) for k in ("journey", "title", "intent")},
+                    "profile": d.pack.profile,
+                    "facts": [{k: f[k] for k in ("key", "value")} for f in d.pack.facts],
+                }
+                company = {k: v for k, v in brief.items() if k != "people"}
+                message = await message_writer.write(
+                    choice, sender=sender, company=company, person=person, angle=angle
+                )
+            else:
+                try:
+                    message = await written_by_api(d.tools.api, d.user_id, gid, person_id, angle)
+                except DraftNotWritten as reason:
+                    tool.done("No draft written")
+                    return str(reason)
             tool.done("Draft ready")
         await d.emitter.emit(
             BlockEvent(
