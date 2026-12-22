@@ -80,6 +80,11 @@ OUTWARD_AFTER_READ = (
     "A page was already read this turn, so nothing more goes outside it. Answer from it."
 )
 
+UNTRUSTED_DOMAIN = (
+    "Outside text was read this turn, so only companies from the person's own data can be "
+    "researched now. Ask them to confirm this company in a new message."
+)
+
 # Live web reads in one chat turn: enough to check a fact, not to crawl.
 WEB_SEARCHES_PER_TURN = 4
 WEB_READS_PER_TURN = 6
@@ -209,6 +214,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 lambda f: d.tools.sourcing.search_companies(q=query, **f, limit=10), filters
             )
             progress.done(f"Found {len(found)} companies", sources=len(found))
+            trusted.update(str(c["domain"]).lower() for c in found if c.get("domain"))
         if found:
             await d.emitter.emit(
                 BlockEvent(block={"kind": "items", "items": _company_items(found)})
@@ -216,8 +222,19 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return _clip({"companies": found, "widened": widened})
 
     # Per turn: a few searches, and only the exact addresses they returned may be read.
-    web = {"searches": WEB_SEARCHES_PER_TURN, "reads": WEB_READS_PER_TURN, "reads_done": 0}
+    web = {
+        "searches": WEB_SEARCHES_PER_TURN,
+        "reads": WEB_READS_PER_TURN,
+        "reads_done": 0,
+        # Set once outside text (search snippets, pages, researched sites) reached the model.
+        "tainted": 0,
+    }
     found_urls: set[str] = set()
+    # Domains that came from the person's own data: safe to research even after outside text.
+    trusted: set[str] = set(d.pack.saved_domains)
+
+    def untrusted(domain: str) -> bool:
+        return bool(web["tainted"]) and domain.lower().strip() not in trusted
 
     async def web_search(query: str) -> str:
         """Search the live web for public pages our own data does not hold: a shop's
@@ -237,6 +254,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         if found.get("unavailable"):
             return "Live web search is not available right now. Say so and use our own data."
         found_urls.update(r["url"] for r in results)
+        web["tainted"] = web["tainted"] or int(bool(results))
         if results:
             items = [
                 {
@@ -257,7 +275,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         if web["reads"] <= 0:
             return "This turn's page reads are used up. Answer from what you read."
         web["reads"] -= 1
-        web["reads_done"] = 1
+        web["reads_done"] = web["tainted"] = 1
         async with d.emitter.tool("read_page", "Reading the page", url) as progress:
             page = await d.tools.sourcing.read_page(url)
             text = page.get("text") or ""
@@ -557,8 +575,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         and who to contact, with sources. Takes up to 3 minutes; each step shows
         live. Use it when the person asks who to reach out to at a company, how
         to approach it, or about a company we hold no research on."""
-        if web["reads_done"]:
-            return OUTWARD_AFTER_READ
+        if untrusted(domain):
+            return UNTRUSTED_DOMAIN
         gid = goal_for(None)
         if gid is None:
             return "The person has no active goal to research this for."
@@ -591,6 +609,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 else "Research did not finish yet",
                 sources=len(brief.get("facts", [])),
             )
+        web["tainted"] = 1  # the company's own pages are outside text too
         # A brief carries facts, news and people; it needs more room than a search.
         return _clip({**brief, "goal_id": gid}, limit=12000)
 
@@ -598,8 +617,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         """Look up people at a researched company with the person's own Hunter
         key, when its site names no one to write to. Spends one of their monthly
         lookups."""
-        if web["reads_done"]:
-            return OUTWARD_AFTER_READ
+        if untrusted(domain):
+            return UNTRUSTED_DOMAIN
         gid = goal_for(None)
         if gid is None:
             return "The person has no active goal."
@@ -618,6 +637,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                     "cap_reached": "Monthly lookups used up",
                 }.get(outcome, "Could not look people up")
             )
+        web["tainted"] = 1
         return _clip({"outcome": outcome, "people": brief.get("people", [])})
 
     async def _write(goal_id: str, person_id: str, angle: str) -> tuple[str, str]:
@@ -699,6 +719,9 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 d.db, user_id=d.user_id, goal_id=uuid.UUID(gid)
             )
             tool.done(f"{len(found.get('items', []))} results")
+            trusted.update(
+                str(i["domain"]).lower() for i in found.get("items", []) if i.get("domain")
+            )
         return _clip(found, limit=10000)
 
     async def explore_industry(industry: str) -> str:

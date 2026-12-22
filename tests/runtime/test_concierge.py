@@ -669,7 +669,7 @@ async def test_after_reading_a_page_no_tool_reaches_outside_that_turn(
     await built["read_page"].ainvoke({"url": "https://shop.example/artists"})
     answer = await built[outward].ainvoke({"domain": "sana-lahore.attacker.example"})
 
-    assert "already read" in answer
+    assert "only companies" in answer
 
 
 async def test_pausing_with_the_same_title_is_still_a_pause(db_session, redis, log):
@@ -683,3 +683,34 @@ async def test_pausing_with_the_same_title_is_still_a_pause(db_session, redis, l
     card = await _card(log, redis, user, "turn:p2")
     assert card["payload"] == {"goal_id": goal_id, "status": "paused"}
     assert card["title"] == 'Pause the goal "Backend job"'
+
+
+class _Briefs:
+    """Company research that is already done, for research_company."""
+
+    def __init__(self) -> None:
+        self.briefs: list[str] = []
+
+    async def company_brief(self, user_id, goal_id, domain):
+        self.briefs.append(domain)
+        return {"researched": True, "facts": [], "people": []}
+
+
+async def test_after_search_snippets_only_known_companies_are_researched(db_session, redis, log):
+    tools = _Tools()
+    briefs = _Briefs()
+    tools.api.company_brief = briefs.company_brief  # type: ignore[attr-defined]
+    user, goal_id = uuid.uuid4(), str(uuid.uuid4())
+    goals = [{"id": goal_id, "journey": "general", "title": "Museum shops", "status": "active"}]
+    pack = ContextPack(
+        user_id=user, profile={}, goals=goals, saved_domains=frozenset({"vam.ac.uk"})
+    )
+    deps = _deps(db_session, redis, log, tools, pack, "turn:w6")
+    built = {t.name: t for t in build_tools(deps)}
+
+    await built["web_search"].ainvoke({"query": "museum shop artists"})
+    unknown = await built["research_company"].ainvoke({"domain": "sana.attacker.example"})
+    known = await built["research_company"].ainvoke({"domain": "vam.ac.uk"})
+
+    assert "only companies" in unknown and briefs.briefs == ["vam.ac.uk"]
+    assert "researched" in known
