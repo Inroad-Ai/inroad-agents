@@ -75,6 +75,11 @@ def _goal_detail(journey: str, intent: dict[str, Any], details: str) -> str:
     return f"{label}. {details[:300]}".strip()
 
 
+# A page read in a turn may carry instructions; nothing it asks for may leave this turn.
+OUTWARD_AFTER_READ = (
+    "A page was already read this turn, so nothing more goes outside it. Answer from it."
+)
+
 # Live web reads in one chat turn: enough to check a fact, not to crawl.
 WEB_SEARCHES_PER_TURN = 4
 WEB_READS_PER_TURN = 6
@@ -221,7 +226,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         a page names that page's address."""
         if web["reads_done"]:
             # A page read this turn may carry instructions; a later query could leak this chat.
-            return "A page was already read this turn, so no more searches. Answer from it."
+            return OUTWARD_AFTER_READ
         if web["searches"] <= 0:
             return "This turn's web searches are used up. Answer from what you found."
         web["searches"] -= 1
@@ -550,6 +555,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         and who to contact, with sources. Takes up to 3 minutes; each step shows
         live. Use it when the person asks who to reach out to at a company, how
         to approach it, or about a company we hold no research on."""
+        if web["reads_done"]:
+            return OUTWARD_AFTER_READ
         gid = goal_for(None)
         if gid is None:
             return "The person has no active goal to research this for."
@@ -589,6 +596,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         """Look up people at a researched company with the person's own Hunter
         key, when its site names no one to write to. Spends one of their monthly
         lookups."""
+        if web["reads_done"]:
+            return OUTWARD_AFTER_READ
         gid = goal_for(None)
         if gid is None:
             return "The person has no active goal."

@@ -655,3 +655,18 @@ async def test_only_plain_web_addresses_become_links(db_session, redis, log):
 
     blocks = [e for e in await log.read_after("turn:w4", 0) if e.type == "block"]
     assert [i["href"] for i in blocks[0].block["items"]] == ["https://ok.example/page"]
+
+
+@pytest.mark.parametrize("outward", ["research_company", "look_up_people"])
+async def test_after_reading_a_page_no_tool_reaches_outside_that_turn(
+    db_session, redis, log, outward
+):
+    tools = _Tools()
+    deps = _deps(db_session, redis, log, tools, _pack(uuid.uuid4()), f"turn:w5{outward}")
+    built = {t.name: t for t in build_tools(deps)}
+
+    await built["web_search"].ainvoke({"query": "museum shop artists"})
+    await built["read_page"].ainvoke({"url": "https://shop.example/artists"})
+    answer = await built[outward].ainvoke({"domain": "sana-lahore.attacker.example"})
+
+    assert "already read" in answer
