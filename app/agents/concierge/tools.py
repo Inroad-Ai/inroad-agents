@@ -265,17 +265,21 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         )
 
     async def propose_goal_update(
-        goal_id: str, title: str = "", target_roles: list[str] | None = None
+        goal_id: str,
+        title: str = "",
+        target_roles: list[str] | None = None,
+        status: Literal["", "paused", "active", "finished"] = "",
     ) -> str:
-        """Change a goal the person already has: rename it, or change the roles a job
-        search looks for. Use this when they say change, switch, replace, rename or
-        update a goal ("change my goal from backend engineer to DevOps engineer").
+        """Change a goal the person already has: rename it, change the roles a job
+        search looks for, or pause, resume ("active") or finish it. Use this when they
+        say change, switch, replace, rename, update, pause, stop, resume or finish a goal
+        ("change my goal from backend engineer to DevOps engineer", "pause my job search").
         The goal keeps its place; nothing is added. target_roles is for a job search only."""
         goal = d.pack.goal(goal_id)
         if goal is None:
             return "No goal with that id."
-        if not title.strip() and not target_roles:
-            return "Say what changes: a new title or new target roles."
+        if not title.strip() and not target_roles and not status:
+            return "Say what changes: a new title or new target roles, or pause, resume or finish."
         if target_roles and goal["journey"] != "job_seeker":
             return "Only a job search has target roles."
         payload: dict[str, Any] = {"goal_id": goal_id}
@@ -283,6 +287,16 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             payload["title"] = title.strip()[:120]
         if target_roles:
             payload["target_roles"] = [r.strip()[:100] for r in target_roles[:6]]
+        if status:
+            payload["status"] = status
+        if status and len(payload) == 2:
+            verb = {"paused": "Pause", "active": "Resume", "finished": "Finish"}[status]
+            return await ask_approval(
+                "update_goal",
+                payload,
+                f'{verb} the goal "{goal["title"]}"',
+                "A paused goal keeps everything it found; resume it any time.",
+            )
         new_title = payload.get("title", goal["title"])
         roles = f"Looks for: {', '.join(payload['target_roles'])}. " if target_roles else ""
         return await ask_approval(

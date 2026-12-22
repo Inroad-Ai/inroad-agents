@@ -389,12 +389,21 @@ async def _carry_out(
             )
         return f'Added the goal "{goal["title"]}".'
     if kind == "update_goal":
-        goal = await connectors.api.update_goal(
-            user_id,
-            payload["goal_id"],
-            title=payload.get("title"),
-            target_roles=payload.get("target_roles"),
-        )
+        try:
+            goal = await connectors.api.update_goal(
+                user_id,
+                payload["goal_id"],
+                title=payload.get("title"),
+                target_roles=payload.get("target_roles"),
+                status=payload.get("status"),
+            )
+        except ConnectorUnavailable as exc:
+            if exc.code in GOAL_REFUSALS:
+                return GOAL_REFUSALS[exc.code]
+            raise
+        if "title" not in payload and "target_roles" not in payload:
+            done = {"paused": "Paused", "active": "Resumed", "finished": "Finished"}
+            return f'{done[payload["status"]]} the goal "{goal["title"]}".'
         return f'Changed your goal to "{goal["title"]}".'
     if kind == "update_preferences":
         await connectors.api.update_search_preferences(user_id, payload["changes"])

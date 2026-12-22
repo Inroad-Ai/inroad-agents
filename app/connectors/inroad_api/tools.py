@@ -103,9 +103,11 @@ class InroadApi:
         *,
         title: str | None = None,
         target_roles: list[str] | None = None,
+        status: str | None = None,
     ) -> dict[str, Any]:
         """Changes a goal the person already has; adds nothing."""
-        body = {k: v for k, v in {"title": title, "target_roles": target_roles}.items() if v}
+        wanted = {"title": title, "target_roles": target_roles, "status": status}
+        body = {k: v for k, v in wanted.items() if v}
         return await self._json(
             "PATCH", f"/internal/v1/users/{user_id}/goals/{goal_id}", scope=WRITE, json=body
         )

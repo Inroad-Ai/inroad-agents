@@ -351,6 +351,29 @@ async def test_an_approved_goal_update_changes_that_goal(db_session):
     assert connectors.api.created_goals == [] and "DevOps engineer" in note
 
 
+async def test_ask_proposes_pausing_a_goal_and_carries_it_out(db_session, redis, log):
+    from app.conversations.service import _carry_out
+
+    user, tools = uuid.uuid4(), _Tools()
+    goal_id = str(tools.api.goal_id)
+    deps = _deps(db_session, redis, log, tools, _goal_pack(user, goal_id), "turn:p1")
+    propose = next(t for t in build_tools(deps) if t.name == "propose_goal_update")
+
+    await propose.ainvoke({"goal_id": goal_id, "status": "paused"})
+    card = await _card(log, redis, user, "turn:p1")
+
+    class _Connectors:
+        api = tools.api
+
+    note = await _carry_out(
+        None, None, None, _Connectors(), user, "update_goal", card["payload"], True
+    )
+
+    assert card["payload"] == {"goal_id": goal_id, "status": "paused"}
+    assert "Pause" in card["title"]
+    assert tools.api.updated_goals[-1]["status"] == "paused" and "paused" in note.lower()
+
+
 PROFILE = {
     "location": "Karachi, PK",
     "work_preference": ["onsite"],

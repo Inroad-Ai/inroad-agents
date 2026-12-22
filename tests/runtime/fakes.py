@@ -102,11 +102,11 @@ class FakeApi:
         *,
         title: str | None = None,
         target_roles: list[str] | None = None,
+        status: str | None = None,
     ) -> dict[str, Any]:
-        self.updated_goals.append(
-            {"goal_id": goal_id, "title": title, "target_roles": target_roles}
-        )
-        return {"title": title}
+        change = {"goal_id": goal_id, "title": title, "target_roles": target_roles}
+        self.updated_goals.append({**change, "status": status} if status else change)
+        return {"title": title or "Backend job"}
 
     async def update_search_preferences(
         self, user_id: uuid.UUID, changes: dict[str, Any]
