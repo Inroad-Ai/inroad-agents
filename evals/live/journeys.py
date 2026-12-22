@@ -158,8 +158,14 @@ PEOPLE: list[dict[str, Any]] = [
 ]
 
 
+class _Verdict(BaseModel):
+    number: int = Field(description="The result's number in the list.")
+    reason: str = Field(description="One short sentence: how it helps this goal, or why not.")
+    helps: str = Field(description='"yes" or "no"')
+
+
 class _Verdicts(BaseModel):
-    relevant: list[str] = Field(description='One per result, in order: "yes" or "no".')
+    verdicts: list[_Verdict]
 
 
 async def _create(person: dict[str, Any]) -> uuid.UUID:
@@ -351,8 +357,11 @@ async def _judge(sentence: str, items: list[dict[str, Any]]) -> list[bool]:
     )
     prompt = (
         f"A person's goal: {sentence}\n\nResults found for it:\n{lines}\n\n"
-        "For each result, in order, say whether it would actually help this person reach "
-        "this goal (true) or is off-topic or a loose keyword match (false)."
+        "Judge every result by its number. A result helps when it is the kind of thing the "
+        "goal is looking for: for someone finding customers, a likely buyer is a yes; for "
+        "someone finding a program, a program or the school offering it is a yes. It does "
+        "not help when it only shares words with the goal (a web-hosting firm for an "
+        "illustrator, an association for someone seeking a degree)."
     )
     # The provider shares the api's HTTP client: closing it would break the next call.
     try:
@@ -360,8 +369,10 @@ async def _judge(sentence: str, items: list[dict[str, Any]]) -> list[bool]:
     except Exception as exc:  # noqa: BLE001 - an unjudged case is reported, not fatal
         print(f"judge failed: {type(exc).__name__}")
         return []
-    said = [v.strip().lower().startswith(("y", "t")) for v in verdicts.relevant]
-    return (said + [False] * len(items))[: len(items)]
+    by_number = {
+        v.number: v.helps.strip().lower().startswith(("y", "t")) for v in verdicts.verdicts
+    }
+    return [by_number.get(i + 1, False) for i in range(len(items))]
 
 
 async def _score(client: httpx.AsyncClient, started: dict[str, Any]) -> dict[str, Any]:
