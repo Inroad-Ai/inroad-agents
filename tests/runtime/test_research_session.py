@@ -143,7 +143,7 @@ async def test_companies_join_the_pool_and_a_founder_goal(model):
 
     assert [f["name"] for f in web.pooled] == ["Volt Grid"]
     assert [m["domain"] for m in api.saved] == ["voltgrid.example"]
-    assert api.saved[0]["match_source"] == "agents"
+    assert api.saved[0]["match_source"] == "agent_web"  # read on the web, not our data
     assert result.extra["companies"] == 1
 
 

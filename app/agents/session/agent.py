@@ -269,7 +269,7 @@ def _match(finding: Finding) -> dict[str, Any]:
         "matched_role_url": None,
         "fit_score": None,
         "fit_reasons": [finding.why or finding.quote][:1],
-        "match_source": "agents",
+        "match_source": "agent_web",
     }
 
 
