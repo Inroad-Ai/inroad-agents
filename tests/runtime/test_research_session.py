@@ -241,3 +241,55 @@ async def test_a_call_with_bad_arguments_is_told_what_to_fix_and_can_try_again(m
     told = scripted[0].seen[1][-1].content
     assert "country" in told and "Fix" in told
     assert [i["name"] for i in result.items] == ["Ana Climate"]
+
+
+async def test_a_malformed_report_is_sent_back_and_the_fixed_one_is_kept(model):
+    # Seen live: "kind": "fact,name:" with no name, which grounding then dropped silently.
+    ctx, web, api = _ctx("meet_people")
+    bad = {k: v for k, v in GOOD_PERSON.items() if k != "name"} | {"kind": "fact,name:"}
+    script = [
+        _call("web_search", {"query": "climate founders Berlin"}, "c1"),
+        _call("read_page", {"url": "https://voltgrid.example/about"}, "c2"),
+        _call("report", {"findings": [bad]}, "c3"),
+        _call("report", {"findings": [GOOD_PERSON]}, "c4"),
+    ]
+    seen: list[Any] = []
+
+    async def _model(c: MissionContext) -> ScriptedModel:
+        m = ScriptedModel(script=script)
+        seen.append(m)
+        return m
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session, "_model", _model)
+        result = await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    told = str(seen[0].seen[3][-1].content)
+    assert "not valid" in told and "kind" in told
+    assert [i["name"] for i in result.items] == ["Ana Climate"]
+
+
+def test_the_report_tool_spells_out_each_findings_fields():
+    ctx, _, _ = _ctx("meet_people")
+    report = next(t for t in session._Session(ctx).tools() if t.name == "report")
+    schema = report.args_schema.model_json_schema()  # type: ignore[union-attr]
+    text = str(schema)
+
+    assert "'company', 'person', 'fact'" in text and "'name'" in text
+
+
+def test_a_true_quote_survives_how_the_page_text_was_split():
+    page = (
+        "see design as\nintegrative\n, rather than a list. Concordia\u2019s MDes \u2014 research."
+    )
+    finding = {
+        "kind": "fact",
+        "name": "MDes",
+        "url": "https://c.example/mdes",
+        "quote": "see design as integrative, rather than a list. Concordia's MDes - research.",
+    }
+    made_up = {**finding, "quote": "see design as decorative, rather than a list."}
+
+    kept = session.ground([finding, made_up], {"https://c.example/mdes": page})
+
+    assert [f.quote for f in kept] == [finding["quote"]]

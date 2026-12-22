@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+import re
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from langchain_core.language_models import BaseChatModel
@@ -58,7 +59,7 @@ class Brief(BaseModel):
 
 
 class Finding(BaseModel):
-    kind: str = Field(pattern="^(company|person|fact)$")
+    kind: Literal["company", "person", "fact"]
     name: str = Field(min_length=2, max_length=200)
     quote: str = Field(min_length=8, max_length=600)
     url: str = Field(max_length=2000)
@@ -69,8 +70,24 @@ class Finding(BaseModel):
     title: str | None = Field(default=None, max_length=160)
 
 
+_SAME = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u00a0": " ",
+    }
+)
+
+
 def _squash(text: str) -> str:
-    return " ".join(text.split()).lower()
+    """Text as compared for a quote: page extraction puts inline elements on their own
+    lines ("as\nintegrative\n, rather"), and models straighten quotes and dashes."""
+    flat = " ".join(text.translate(_SAME).split()).lower()
+    return re.sub(r" ([,.;:!?)])", r"\1", flat)
 
 
 def ground(findings: list[dict[str, Any]], pages: dict[str, str]) -> list[Finding]:
@@ -156,8 +173,8 @@ class _Session:
         company = await self.ctx.sourcing.company(domain)
         return json.dumps(company)[:3000] if company else "Not in our data."
 
-    async def report(self, findings: list[dict[str, Any]]) -> str:
-        self.reported = findings
+    async def report(self, findings: list[Any]) -> str:
+        self.reported = [f.model_dump() if isinstance(f, BaseModel) else f for f in findings]
         return "Reported."
 
     def tools(self) -> list[StructuredTool]:
@@ -186,7 +203,8 @@ class _Session:
             domain: str = Field(max_length=253)
 
         class _Report(BaseModel):
-            findings: list[dict[str, Any]] = Field(max_length=20)
+            # Typed, so the model is held to each field; an untyped list came back garbled.
+            findings: list[Finding] = Field(max_length=20)
 
         return [
             make(self.web_search, "web_search", "Search the live web for pages.", _Query),
