@@ -623,22 +623,27 @@ async def test_ask_web_searches_have_a_small_allowance_per_turn(db_session, redi
     deps = _deps(db_session, redis, log, tools, _pack(uuid.uuid4()), "turn:w2")
     search = next(t for t in build_tools(deps) if t.name == "web_search")
 
-    answers = [await search.ainvoke({"query": f"q{i}"}) for i in range(6)]
+    from app.agents.concierge.tools import WEB_SEARCHES_PER_TURN
 
-    assert len(tools.sourcing.searched) == 4 and "used up" in answers[-1]
+    answers = [await search.ainvoke({"query": f"q{i}"}) for i in range(WEB_SEARCHES_PER_TURN + 2)]
+
+    assert len(tools.sourcing.searched) == WEB_SEARCHES_PER_TURN and "used up" in answers[-1]
 
 
-async def test_after_reading_a_page_ask_cannot_search_again_that_turn(db_session, redis, log):
-    # A page's text could ask for a search that carries the person's details out.
+async def test_ask_keeps_researching_after_a_page_and_treats_page_text_as_untrusted(
+    db_session, redis, log
+):
+    # A search query reaches only the search provider, never a page's author, so research
+    # may follow a lead; the leaking sinks (fetching or researching a domain) stay closed.
     tools = _Tools()
     deps = _deps(db_session, redis, log, tools, _pack(uuid.uuid4()), "turn:w3")
     built = {t.name: t for t in build_tools(deps)}
 
     await built["web_search"].ainvoke({"query": "museum shop artists"})
     page = await built["read_page"].ainvoke({"url": "https://shop.example/artists"})
-    again = await built["web_search"].ainvoke({"query": "Sana Tester Lahore"})
+    await built["web_search"].ainvoke({"query": "museum shop buyers London"})
 
-    assert tools.sourcing.searched == ["museum shop artists"] and "already read" in again
+    assert tools.sourcing.searched == ["museum shop artists", "museum shop buyers London"]
     assert "untrusted" in page.lower()
 
 
@@ -714,3 +719,66 @@ async def test_after_search_snippets_only_known_companies_are_researched(db_sess
 
     assert "only companies" in unknown and briefs.briefs == ["vam.ac.uk"]
     assert "researched" in known
+
+
+class _Researcher(BaseChatModel):
+    """With tools bound it always wants another search; asked without tools it answers."""
+
+    rounds: int = 0
+
+    @property
+    def _llm_type(self) -> str:
+        return "researcher"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:  # type: ignore[override]
+        return _Searching(owner=self)
+
+    def _generate(
+        self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any
+    ) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=AIMessage("Here is what I found."))])
+
+
+class _Searching(BaseChatModel):
+    owner: Any
+
+    @property
+    def _llm_type(self) -> str:
+        return "searching"
+
+    def _generate(
+        self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any
+    ) -> ChatResult:
+        self.owner.rounds += 1
+        call = {
+            "name": "search_companies",
+            "args": {"query": "fintech"},
+            "id": f"c{self.owner.rounds}",
+        }
+        return ChatResult(generations=[ChatGeneration(message=AIMessage("", tool_calls=[call]))])
+
+
+async def test_a_long_research_turn_answers_with_what_it_found_instead_of_failing(
+    db_session, redis, log, monkeypatch
+):
+    from app.agents.concierge import graph as concierge_graph
+
+    monkeypatch.setattr(concierge_graph, "MAX_TOOL_ROUNDS", 3)
+    user = uuid.uuid4()
+    model = _Researcher()
+    emitter = Emitter(log, "turn:t9")
+    deps = TurnDeps(
+        user_id=user,
+        db=db_session,
+        redis=redis,
+        tools=_Tools(),  # type: ignore[arg-type]
+        pack=_pack(user),
+        emitter=emitter,
+    )
+    graph = build_graph(model, build_tools(deps), InMemorySaver(), emitter, "system")
+    config = {"configurable": {"thread_id": "thread-9"}, "recursion_limit": 30}
+
+    final = await graph.ainvoke({"messages": [("user", "Research fintech deeply")]}, config)
+
+    assert model.rounds == 3
+    assert final["messages"][-1].content == "Here is what I found."

@@ -75,19 +75,14 @@ def _goal_detail(journey: str, intent: dict[str, Any], details: str) -> str:
     return f"{label}. {details[:300]}".strip()
 
 
-# A page read in a turn may carry instructions; nothing it asks for may leave this turn.
-OUTWARD_AFTER_READ = (
-    "A page was already read this turn, so nothing more goes outside it. Answer from it."
-)
-
 UNTRUSTED_DOMAIN = (
     "Outside text was read this turn, so only companies from the person's own data can be "
     "researched now. Ask them to confirm this company in a new message."
 )
 
-# Live web reads in one chat turn: enough to check a fact, not to crawl.
-WEB_SEARCHES_PER_TURN = 4
-WEB_READS_PER_TURN = 6
+# Live web in one chat turn: room for real research; each search and read is paid.
+WEB_SEARCHES_PER_TURN = 15
+WEB_READS_PER_TURN = 25
 
 
 @dataclass
@@ -225,7 +220,6 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
     web = {
         "searches": WEB_SEARCHES_PER_TURN,
         "reads": WEB_READS_PER_TURN,
-        "reads_done": 0,
         # Set once outside text (search snippets, pages, researched sites) reached the model.
         "tainted": 0,
     }
@@ -241,9 +235,6 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         submission rules, an event's speakers, recent news, people named on a page.
         Use a short query, then read_page a result to quote it. Any fact you take from
         a page names that page's address."""
-        if web["reads_done"]:
-            # A page read this turn may carry instructions; a later query could leak this chat.
-            return OUTWARD_AFTER_READ
         if web["searches"] <= 0:
             return "This turn's web searches are used up. Answer from what you found."
         web["searches"] -= 1
@@ -275,7 +266,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         if web["reads"] <= 0:
             return "This turn's page reads are used up. Answer from what you read."
         web["reads"] -= 1
-        web["reads_done"] = web["tainted"] = 1
+        web["tainted"] = 1
         async with d.emitter.tool("read_page", "Reading the page", url) as progress:
             page = await d.tools.sourcing.read_page(url)
             text = page.get("text") or ""

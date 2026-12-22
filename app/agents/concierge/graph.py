@@ -25,7 +25,24 @@ from app.streaming.emitter import Emitter
 from app.streaming.events import MessageDelta
 
 HISTORY = 40
-MAX_STEPS = 16  # LangGraph recursion limit: about 7 tool rounds per turn
+# Tool rounds in one turn: room for real research, several searches and reads per round.
+MAX_TOOL_ROUNDS = 20
+# LangGraph's own limit, never reached: the last round answers without tools instead.
+MAX_STEPS = 2 * MAX_TOOL_ROUNDS + 6
+WRAP_UP = (
+    "You have used this turn's research steps. Answer now from what you found, say what "
+    "you could not check, and offer to continue in the next message."
+)
+
+
+def _rounds_this_turn(messages: Sequence[BaseMessage]) -> int:
+    rounds = 0
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage) and message.tool_calls:
+            rounds += 1
+    return rounds
 
 
 def recent(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
@@ -57,7 +74,11 @@ def build_graph(
 
     async def agent(state: MessagesState) -> dict[str, Any]:
         full: Any = None
-        async for chunk in bound.astream([SystemMessage(system), *recent(state["messages"])]):
+        spent = _rounds_this_turn(state["messages"]) >= MAX_TOOL_ROUNDS
+        # One system message only: some providers refuse a second one mid-conversation.
+        head = SystemMessage(f"{system}\n\n{WRAP_UP}" if spent else system)
+        caller: Any = model if spent else bound
+        async for chunk in caller.astream([head, *recent(state["messages"])]):
             full = chunk if full is None else full + chunk
             text = text_of(chunk)
             if text:
