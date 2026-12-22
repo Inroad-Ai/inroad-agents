@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from app.agents.fit_judge.agent import home_country
+from app.agents.fit_judge.agent import country_of
 from app.catalog.plan import MissionSpec, PlanSpec
 
 
@@ -38,7 +38,8 @@ def job_seeker(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     }
     remote = "remote" in prefs
     role_brief: dict[str, Any] = {"roles": roles, "remote": remote}
-    home = home_country(intent.get("location") or profile.get("location"))
+    where = intent.get("location")
+    home = country_of({"country": goal.get("country"), "location": where} if where else profile)
     if prefs and not remote and "relocation" not in prefs and home:
         # Onsite or hybrid only: roles elsewhere would never fit (fit_judge.place_check).
         role_brief["country"] = home
@@ -100,7 +101,13 @@ def founder(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
 
 def founder_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     """A founder run handed off from inroad-api: its own pipeline, stage by stage."""
-    stages = ("customer_search", "buyer_picker", "email_finder", "founder_saver")
+    stages = (
+        "customer_search",
+        "buyer_picker",
+        "email_finder",
+        "founder_saver",
+        "outreach_handoff",
+    )
     return PlanSpec(
         missions=[
             MissionSpec(id=f"m{i}", agent=agent, brief={}, after=[f"m{i - 1}"] if i > 1 else [])
@@ -108,6 +115,42 @@ def founder_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
         ],
         rationale="Founder customer search, handed off",
     )
+
+
+def job_seeker_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    """A job search on inroad-api's own run: its search, then saving what fit."""
+    return PlanSpec(
+        missions=[
+            MissionSpec(id="m1", agent="job_search", brief={}),
+            MissionSpec(id="m2", agent="job_saver", brief={}, after=["m1"]),
+        ],
+        rationale="Job search, run by Inroad's own search",
+    )
+
+
+def meet_people_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    return PlanSpec(
+        missions=[
+            MissionSpec(id="m1", agent="people_search", brief={}),
+            MissionSpec(id="m2", agent="outreach_handoff", brief={}, after=["m1"]),
+        ],
+        rationale="People to meet, found and written to",
+    )
+
+
+def explore(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    industry = (goal.get("intent") or {}).get("industry") or goal.get("title") or "industry"
+    return PlanSpec(
+        missions=[MissionSpec(id="m1", agent="industry_map", brief={"industry": industry[:80]})],
+        rationale="A map of the industry",
+    )
+
+
+HANDED_OFF: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
+    "founder": founder_run,
+    "job_seeker": job_seeker_run,
+    "meet_people": meet_people_run,
+}
 
 
 def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
@@ -125,12 +168,13 @@ def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
 PLAYBOOKS: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
     "job_seeker": job_seeker,
     "founder": founder,
+    "explore": explore,
 }
 
 
 def default_plan(
     goal: dict[str, Any], profile: dict[str, Any], *, handed_off: bool = False
 ) -> PlanSpec:
-    if handed_off and goal.get("journey") == "founder":
-        return founder_run(goal, profile)
+    if handed_off and goal.get("journey") in HANDED_OFF:
+        return HANDED_OFF[goal["journey"]](goal, profile)
     return PLAYBOOKS.get(goal.get("journey", ""), general)(goal, profile)

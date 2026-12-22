@@ -6,13 +6,13 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.plan import PlanSpec
 from app.runs.models import Artifact, Mission, Plan
 
-LEASE = timedelta(minutes=15)
+LEASE = timedelta(minutes=25)
 
 
 async def delete_for_user(db: AsyncSession, user_id: uuid.UUID) -> int:
@@ -78,12 +78,58 @@ async def plan_for_run(db: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUI
     )
 
 
-async def start_plan(
-    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, plan: PlanSpec, planner: str
+async def latest_plan_for_goal(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
+) -> Plan | None:
+    return await db.scalar(
+        select(Plan)
+        .where(Plan.user_id == user_id, Plan.goal_id == goal_id)
+        .order_by(Plan.created_at.desc())
+        .limit(1)
+    )
+
+
+async def set_api_run(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, run_id: uuid.UUID | None
 ) -> None:
     await db.execute(
+        update(Plan).where(Plan.user_id == user_id, Plan.id == plan_id).values(api_run_id=run_id)
+    )
+
+
+async def claim_api_run(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, run_id: uuid.UUID
+) -> bool:
+    """Puts an inroad-api run on this plan unless another live plan holds it.
+    The lock lasts until the caller commits, so two plans never both claim
+    it. A pending plan older than a lease has died and no longer holds it."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(run_id), 0))))
+    held = await db.scalar(
+        select(Plan.id)
+        .where(
+            Plan.user_id == user_id,
+            Plan.api_run_id == run_id,
+            Plan.id != plan_id,
+            or_(
+                Plan.status == "running",
+                and_(Plan.status == "pending", Plan.created_at > func.now() - LEASE),
+            ),
+        )
+        .limit(1)
+    )
+    if held is not None:
+        return False
+    await set_api_run(db, user_id=user_id, plan_id=plan_id, run_id=run_id)
+    return True
+
+
+async def start_plan(
+    db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, plan: PlanSpec, planner: str
+) -> bool:
+    """False when the plan was cancelled while it was being planned."""
+    result = await db.execute(
         update(Plan)
-        .where(Plan.user_id == user_id, Plan.id == plan_id)
+        .where(Plan.user_id == user_id, Plan.id == plan_id, Plan.status == "pending")
         .values(
             status="running",
             plan=plan.model_dump(),
@@ -91,6 +137,27 @@ async def start_plan(
             lease_expires_at=func.clock_timestamp() + LEASE,
         )
     )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def cancel_goal_plans(db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID) -> int:
+    """Cancels the goal's plans not yet finished. A pending one is skipped by its job; a
+    running one stops before its next round, and its end does not overwrite this."""
+    result = await db.execute(
+        update(Plan)
+        .where(
+            Plan.user_id == user_id,
+            Plan.goal_id == goal_id,
+            Plan.status.in_(("pending", "running")),
+        )
+        .values(status="cancelled", error_code="goal_changed", finished_at=func.clock_timestamp())
+    )
+    return result.rowcount or 0  # type: ignore[attr-defined]
+
+
+async def is_cancelled(db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID) -> bool:
+    status = await db.scalar(select(Plan.status).where(Plan.user_id == user_id, Plan.id == plan_id))
+    return status == "cancelled"
 
 
 async def end_plan(
@@ -98,7 +165,7 @@ async def end_plan(
 ) -> None:
     await db.execute(
         update(Plan)
-        .where(Plan.user_id == user_id, Plan.id == plan_id)
+        .where(Plan.user_id == user_id, Plan.id == plan_id, Plan.status != "cancelled")
         .values(status=status, error_code=error_code, finished_at=func.clock_timestamp())
     )
 

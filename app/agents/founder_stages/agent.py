@@ -16,7 +16,8 @@ from app.catalog.base import MissionContext, MissionResult, SubAgent
 
 POLL_SECONDS = 3.0
 # A customer search reads many sites; buyers and emails are bounded in inroad-api.
-WAIT_SECONDS = {"search": 20 * 60, "buyers": 6 * 60, "emails": 6 * 60}
+# Together inside the plan job's 25 minutes (app/jobs/worker.py).
+WAIT_SECONDS = {"search": 13 * 60, "buyers": 5 * 60, "emails": 5 * 60}
 
 
 class Brief(BaseModel):
@@ -77,7 +78,10 @@ async def _save(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]])
         counts = await ctx.api.save_founder_result(ctx.user_id, ctx.goal["id"], ctx.run_id)
     except Exception:  # noqa: BLE001 - nothing to save means the run failed; the plan records it
         return MissionResult(items=[], summary="Nothing to save", failed=True)
-    return MissionResult(items=[], summary=f"{counts.get('customers', 0)} customers saved")
+    customers = counts.get("customers", 0)
+    return MissionResult(
+        items=[], summary=f"{customers} customers saved", extra={"customers": customers}
+    )
 
 
 CUSTOMER_SEARCH = SubAgent(

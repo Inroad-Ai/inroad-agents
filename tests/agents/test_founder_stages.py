@@ -87,8 +87,9 @@ def test_a_handed_off_founder_run_plans_the_pipeline_stages():
         "buyer_picker",
         "email_finder",
         "founder_saver",
+        "outreach_handoff",
     ]
-    assert plan.missions[3].after == ["m3"]
+    assert plan.missions[3].after == ["m3"] and plan.missions[4].after == ["m4"]
     assert [m.agent for m in default_plan(goal, {}).missions][0] == "customer_scout"
 
 

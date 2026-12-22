@@ -40,6 +40,15 @@ def home_country(location: str | None) -> str | None:
     return "GB" if last == "UK" else last
 
 
+def country_of(place: dict[str, Any] | None) -> str | None:
+    """The country code inroad-api worked out for a profile or goal ("Lahore,
+    Pakistan" -> "PK"), else what `home_country` reads from its location."""
+    code = (place or {}).get("country")
+    if isinstance(code, str) and re.fullmatch(r"[A-Z]{2}", code):
+        return "GB" if code == "UK" else code
+    return home_country((place or {}).get("location"))
+
+
 NO_LOCATION = "Add your location to check the place"
 ELSEWHERE = "Outside your country, kept because nothing matched there"
 
@@ -56,7 +65,7 @@ def place_check(item: dict[str, Any], profile: dict[str, Any] | None) -> str:
     prefs = set((profile or {}).get("work_preference") or [])
     regions = list((profile or {}).get("regions") or [])
     country = item.get("country")
-    home = home_country((profile or {}).get("location"))
+    home = country_of(profile)
     if not prefs:
         return "fits"
     if "relocation" in prefs:
@@ -189,11 +198,15 @@ def _profile_for_goal(ctx: MissionContext) -> dict[str, Any]:
     intent = ctx.goal.get("intent") or {}
     # Left-out places add up: what either the profile or the goal leaves out stays out.
     left_out = [*(ctx.profile.get("excluded_places") or []), *(intent.get("excluded_places") or [])]
-    return {
+    merged = {
         **ctx.profile,
         **{k: intent[k] for k in _GOAL_PLACE if intent.get(k)},
         "excluded_places": left_out,
     }
+    if intent.get("location"):
+        # The goal's own place: its country, never the profile's.
+        merged["country"] = ctx.goal.get("country")
+    return merged
 
 
 async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -> MissionResult:

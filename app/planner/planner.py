@@ -12,7 +12,7 @@ from typing import Any
 from app.catalog.plan import InvalidPlan, PlanSpec, validate_plan
 from app.catalog.registry import describe
 from app.core.logging import exception_fields
-from app.journeys.playbooks import default_plan
+from app.journeys.playbooks import HANDED_OFF, default_plan
 from app.llm.factory import structured
 from app.llm.registry import KeyResolver, resolve
 from app.llm.roles import AgentRole
@@ -32,8 +32,11 @@ async def make_plan(
     """(plan, planned_by): planned_by is the model id, or "playbook". `request`
     is what the person asked for this time (a project's sentence), if anything."""
     fallback = default_plan(goal, profile, handed_off=handed_off)
-    if handed_off and goal.get("journey") == "founder":
-        # The founder pipeline's stages run in their fixed order; there is nothing to plan.
+    if handed_off and goal.get("journey") in HANDED_OFF:
+        # inroad-api's pipeline stages run in their fixed order; there is nothing to plan.
+        return validate_plan(fallback, allow_handoff_only=True), "playbook"
+    if goal.get("journey") == "explore" and request is None:
+        # One map is the whole job; there is nothing to choose.
         return validate_plan(fallback, allow_handoff_only=True), "playbook"
     try:
         choice = await resolve(user_id, AgentRole.PLANNER, resolver)

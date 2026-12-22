@@ -1,7 +1,7 @@
 # inroad-agents
 
 Inroad's agent system: the super agent behind every goal, its sub-agents, and Ask Inroad.
-Design: `research/proposals/2026-12-14-agents-architecture.md`.
+Design: [agents service architecture](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/services/agents.md) and [ADR 0013](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/decisions/0013-agents-service-plan-execute-critique.md).
 
 ## Run locally
 
@@ -33,3 +33,9 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check .
 uv run mypy app tests
 ```
+
+## License
+
+Inroad is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Inroad. Two years after each release, that release becomes available under Apache-2.0.
+
+The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before contributing.

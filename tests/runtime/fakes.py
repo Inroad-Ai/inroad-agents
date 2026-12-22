@@ -5,6 +5,23 @@ from typing import Any
 
 
 class FakeSourcing:
+    web_results: list[dict[str, Any]] = [
+        {"url": "https://shop.example/artists", "title": "Sell with us", "description": "Pitch"}
+    ]
+
+    async def web_search(self, query: str, max_results: int = 8) -> dict[str, Any]:
+        self.searched = [*getattr(self, "searched", []), query]
+        return {"results": self.web_results, "unavailable": False}
+
+    async def read_page(self, url: str) -> dict[str, Any]:
+        self.read = [*getattr(self, "read", []), url]
+        return {
+            "url": url,
+            "title": "Sell with us",
+            "text": "Send ten images to buying.",
+            "outcome": "read",
+        }
+
     def __init__(self) -> None:
         self.jobs: list[dict[str, Any]] = [
             {
@@ -51,6 +68,7 @@ class FakeApi:
         self.created_goals: list[dict[str, Any]] = []
         self.updated_goals: list[dict[str, Any]] = []
         self.updated_preferences: list[dict[str, Any]] = []
+        self.updated_details: list[dict[str, Any]] = []
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
         return {
@@ -101,16 +119,22 @@ class FakeApi:
         *,
         title: str | None = None,
         target_roles: list[str] | None = None,
+        status: str | None = None,
     ) -> dict[str, Any]:
-        self.updated_goals.append(
-            {"goal_id": goal_id, "title": title, "target_roles": target_roles}
-        )
-        return {"title": title}
+        change = {"goal_id": goal_id, "title": title, "target_roles": target_roles}
+        self.updated_goals.append({**change, "status": status} if status else change)
+        return {"title": title or "Backend job"}
 
     async def update_search_preferences(
         self, user_id: uuid.UUID, changes: dict[str, Any]
     ) -> dict[str, Any]:
         self.updated_preferences.append(changes)
+        return changes
+
+    async def update_profile_details(
+        self, user_id: uuid.UUID, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.updated_details.append(changes)
         return changes
 
     async def create_goal(

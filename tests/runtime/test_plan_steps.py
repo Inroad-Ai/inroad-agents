@@ -4,10 +4,17 @@ read from its events, for the person the plan belongs to."""
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from app.main import app
 from app.runs import repository, service
-from app.streaming.events import MissionCompleted, MissionFailed, MissionStarted, PlanReady
+from app.streaming.events import (
+    MissionCompleted,
+    MissionFailed,
+    MissionStarted,
+    PlanFinished,
+    PlanReady,
+)
 
 
 async def test_a_runs_missions_are_listed_as_steps_for_its_owner_only(api_client, db_session, log):
@@ -82,3 +89,48 @@ async def test_planning_shows_before_the_first_mission(api_client, db_session, l
     assert found.json() == {
         "steps": [{"label": "Planning your search", "state": "running", "detail": None}]
     }
+
+
+async def test_a_goals_newest_plan_is_read_with_its_steps_for_its_owner_only(
+    api_client, db_session, log
+):
+    user, goal = uuid.uuid4(), uuid.uuid4()
+    older = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        api_run_id=None,
+        trigger="goal_created",
+        goal_intent_version=None,
+    )
+    older.created_at = datetime.now(UTC) - timedelta(minutes=1)  # one test transaction: same now()
+    newest = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        api_run_id=None,
+        trigger="suggestion",
+        goal_intent_version=None,
+    )
+    await db_session.commit()
+    await log.append(
+        service.stream_key(newest.id),
+        PlanReady(plan_id=str(newest.id), planned_by="playbook", rationale="", missions=[{}]),
+    )
+    await log.append(
+        service.stream_key(newest.id),
+        PlanFinished(plan_id=str(newest.id), status="completed", summary="Found 2 schools."),
+    )
+    app.state.event_log = log
+
+    mine = await api_client.get(f"/v1/goals/{goal}/plan", params={"user_id": str(user)})
+    other = await api_client.get(f"/v1/goals/{goal}/plan", params={"user_id": str(uuid.uuid4())})
+
+    assert mine.json()["status"] == "pending"
+    assert mine.json()["steps"][0] == {
+        "label": "Planning your search",
+        "state": "done",
+        "detail": "1 steps planned",
+    }
+    assert mine.json()["summary"] == "Found 2 schools."
+    assert other.json() == {"status": "none", "steps": [], "summary": ""}

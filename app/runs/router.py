@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -9,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security.dependencies import caller_for
 from app.core.security.service_auth import ServiceScope
+from app.memory import repository as memory_repository
 from app.runs import repository, service
 from app.runs.schemas import PlanCreate, PlanCreated
 from app.streaming.sse import sse_response, sse_stream
 
 router = APIRouter(prefix="/v1/plans", tags=["plans"])
+goal_router = APIRouter(prefix="/v1/goals", tags=["plans"])
 
 
 @router.post(
@@ -33,6 +36,7 @@ async def create_plan(
         run_id=body.run_id,
         trigger=body.trigger,
         capability=body.capability,
+        request=body.request,
     )
     return PlanCreated(plan_id=plan_id)
 
@@ -65,3 +69,34 @@ async def run_steps(
         return {"steps": []}
     events = await request.app.state.event_log.read_after(service.stream_key(plan.id), 0)
     return {"steps": service.steps_from(events)}
+
+
+@goal_router.get("/{goal_id}/plan", dependencies=[Depends(caller_for(ServiceScope.PLANS_READ))])
+async def goal_plan(
+    goal_id: uuid.UUID,
+    request: Request,
+    user_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Where the goal's newest plan stands and what its missions have done."""
+    plan = await repository.latest_plan_for_goal(db, user_id=user_id, goal_id=goal_id)
+    if plan is None:
+        return {"status": "none", "steps": [], "summary": ""}
+    events = await request.app.state.event_log.read_after(service.stream_key(plan.id), 0)
+    ended = [e for e in events if e.type == "plan.finished"]
+    return {
+        "status": plan.status,
+        "steps": service.steps_from(events),
+        "summary": ended[-1].summary if ended else "",
+    }
+
+
+@goal_router.get(
+    "/{goal_id}/suggestions", dependencies=[Depends(caller_for(ServiceScope.PLANS_READ))]
+)
+async def goal_suggestions(
+    goal_id: uuid.UUID, user_id: uuid.UUID = Query(...), db: AsyncSession = Depends(get_db)
+) -> dict[str, list[dict[str, Any]]]:
+    """The next steps the goal's newest run suggested, each an objective to press."""
+    found = await memory_repository.latest_suggestions(db, user_id=user_id, goal_id=goal_id)
+    return {"suggestions": found}
