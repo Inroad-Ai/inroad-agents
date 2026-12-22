@@ -353,3 +353,30 @@ async def test_a_plan_cancelled_while_it_was_planning_is_not_started(db_session)
     assert started is False
     row = await repository.get_plan(db_session, user_id=user, plan_id=plan.id)
     assert row is not None and row.status == "cancelled"
+
+
+async def test_a_run_cancelled_by_a_goal_change_leaves_no_old_suggestions(
+    db_session, log, monkeypatch
+):
+    from app.runs import repository
+
+    goal_id, user = uuid.uuid4(), uuid.uuid4()
+    api = _Api(_goal("freelance", goal_id))
+    _tools(monkeypatch, api)
+
+    async def none(*args, **kwargs):
+        return []
+
+    async def suggest_after_the_goal_changed(user_id, goal, resolver, *, found, tried):
+        await repository.cancel_goal_plans(db_session, user_id=user_id, goal_id=goal_id)
+        return [sessions.Suggestion(label="Old angle", reason="r" * 5, objective="x" * 12)]
+
+    monkeypatch.setattr(sessions, "propose", none)
+    monkeypatch.setattr(sessions, "suggest", suggest_after_the_goal_changed)
+    monkeypatch.setattr(runs_service.settings, "research_sessions_enabled", True)
+
+    status, finished, plan = await _execute(db_session, log, user, goal_id)
+
+    assert status == "cancelled"
+    episode = await db_session.scalar(select(Episode).where(Episode.plan_id == plan.id))
+    assert episode is None

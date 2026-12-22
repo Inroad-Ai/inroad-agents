@@ -467,6 +467,9 @@ async def execute(
             if settings.research_sessions_enabled
             else []
         )
+        if await repository.is_cancelled(db, user_id=user_id, plan_id=plan_id):
+            # The goal changed: what this run learned and suggests is about the old goal.
+            raise PlanCancelled
         await memory_repository.add_episode(
             db,
             user_id=user_id,
