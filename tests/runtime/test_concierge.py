@@ -318,6 +318,18 @@ async def test_changing_a_goal_proposes_an_update_not_a_second_goal(db_session, 
     assert tools.api.created_goals == [] and tools.api.updated_goals == []
 
 
+async def test_a_roles_only_change_says_what_changes(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    goal_id = str(tools.api.goal_id)
+    deps = _deps(db_session, redis, log, tools, _goal_pack(user, goal_id), "turn:r1")
+    propose = next(t for t in build_tools(deps) if t.name == "propose_goal_update")
+
+    await propose.ainvoke({"goal_id": goal_id, "target_roles": ["Concept Artist"]})
+
+    card = await _card(log, redis, user, "turn:r1")
+    assert card["title"] == 'Change the roles "Backend job" looks for'
+
+
 async def test_a_goal_update_needs_a_real_goal_and_a_change(db_session, redis, log):
     user, tools = uuid.uuid4(), _Tools()
     goal_id = str(tools.api.goal_id)

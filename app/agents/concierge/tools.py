@@ -299,6 +299,14 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 f'{verb} the goal "{goal["title"]}"',
                 "A paused goal keeps everything it found; resume it any time.",
             )
+        if "title" not in payload:
+            return await ask_approval(
+                "update_goal",
+                payload,
+                f'Change the roles "{goal["title"]}" looks for',
+                f"Looks for: {', '.join(payload['target_roles'])}. "
+                "This changes your existing goal; it does not add a new one.",
+            )
         new_title = payload.get("title", goal["title"])
         roles = f"Looks for: {', '.join(payload['target_roles'])}. " if target_roles else ""
         return await ask_approval(
