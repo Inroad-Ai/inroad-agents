@@ -269,3 +269,48 @@ async def test_a_later_run_does_not_repeat_what_earlier_runs_tried(db_session, l
     await _execute(db_session, log, user, goal_id, trigger="daily_review")
 
     assert asked[0] == ["Find climate founders in Berlin"]
+
+
+async def test_a_goal_change_cancels_the_goals_earlier_plans(db_session):
+    from app.runs import repository
+
+    arq, user, goal = _Arq(), uuid.uuid4(), uuid.uuid4()
+    other_goal = uuid.uuid4()
+    old = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        api_run_id=None,
+        trigger="goal_created",
+        goal_intent_version=None,
+    )
+    other = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=other_goal,
+        api_run_id=None,
+        trigger="goal_created",
+        goal_intent_version=None,
+    )
+    await db_session.commit()
+
+    new = await runs_service.start(
+        db_session,
+        arq,  # type: ignore[arg-type]
+        user_id=user,
+        goal_id=goal,
+        run_id=None,
+        trigger="goal_changed",
+        capability=None,
+    )
+    await repository.end_plan(
+        db_session, user_id=user, plan_id=old.id, status="completed", error_code=None
+    )
+
+    assert (
+        await repository.get_plan(db_session, user_id=user, plan_id=old.id)
+    ).status == "cancelled"
+    assert (
+        await repository.get_plan(db_session, user_id=user, plan_id=other.id)
+    ).status == "pending"
+    assert (await repository.get_plan(db_session, user_id=user, plan_id=new)).status == "pending"

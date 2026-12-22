@@ -48,6 +48,8 @@ async def start(
     capability: str | None,
     request: str | None = None,
 ) -> uuid.UUID:
+    if trigger == "goal_changed":
+        await repository.cancel_goal_plans(db, user_id=user_id, goal_id=goal_id)
     plan = await repository.create_plan(
         db,
         user_id=user_id,
@@ -248,6 +250,8 @@ async def _more_rounds(
         if not done or sum(len(r.items) for r in done) >= ENOUGH_FINDINGS:
             break
         if budget.expired() or budget.sessions <= 0:
+            break
+        if await repository.is_cancelled(db, user_id=ctx.user_id, plan_id=plan_id):
             break
         found = "; ".join(r.summary for r in done)
         more = await sessions.propose(

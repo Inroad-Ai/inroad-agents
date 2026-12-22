@@ -68,6 +68,8 @@ def _goal_detail(journey: str, intent: dict[str, Any], details: str) -> str:
         return " ".join(parts) + " A search starts now and writes to the best." + _SENDING
     if journey == "explore":
         return f"Explore. Industry: {intent['industry']}."
+    if journey == "general":
+        return f"{intent.get('kind') or 'Research'}. {intent['what']}"
     label = "Job search" if journey == "job_seeker" else "Find customers"
     return f"{label}. {details[:300]}".strip()
 
@@ -227,17 +229,19 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return json.dumps(record, default=str)[:6000] if record else "Nothing held for that domain."
 
     async def propose_goal(
-        journey: Literal["job_seeker", "founder", "meet_people", "explore"],
+        journey: Literal["job_seeker", "founder", "meet_people", "explore", "general"],
         title: str,
         details: str = "",
         who: str = "",
         why: str = "",
         where: list[str] | None = None,
         industry: str = "",
+        kind: str = "",
     ) -> str:
         """Propose a new goal for the person (they approve it). A meet people goal
         needs `who` they want to meet (and `why`, `where` if said); an explore goal
-        needs the `industry`."""
+        needs the `industry`. A goal that fits none of these is `general`: put what they
+        want in `details` and a short name for this kind of goal in `kind`."""
         intent: dict[str, Any] = {}
         if journey == "meet_people":
             if not who.strip():
@@ -248,6 +252,11 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             if not industry.strip():
                 return "Ask which industry they want to understand first."
             intent = {"industry": industry.strip()[:120]}
+        elif journey == "general":
+            what = " ".join((details or title).split())[:300]
+            if len(what) < 3:
+                return "Ask what they want this goal to do first."
+            intent = {"what": what, "kind": " ".join(kind.split())[:60]}
         return await ask_approval(
             "create_goal",
             {"journey": journey, "title": title[:120], "intent": intent},

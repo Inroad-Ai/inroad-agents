@@ -483,3 +483,33 @@ def test_the_concierge_sees_profile_readiness_as_reference_data():
 
     assert "Add your specialty" in _system_prompt(with_it, [])
     assert "Profile readiness (job search only):\nnot measured" in _system_prompt(without, [])
+
+
+async def test_ask_can_propose_a_goal_on_a_new_path(db_session, redis, log):
+    user = uuid.uuid4()
+    emitter = Emitter(log, "turn:t9")
+    deps = TurnDeps(
+        user_id=user,
+        db=db_session,
+        redis=redis,
+        tools=_Tools(),  # type: ignore[arg-type]
+        pack=_pack(user),
+        emitter=emitter,
+    )
+    propose = next(t for t in build_tools(deps) if t.name == "propose_goal")
+    await propose.ainvoke(
+        {
+            "journey": "general",
+            "title": "Find freelance clients",
+            "details": "Find design agencies that hire freelance illustrators",
+            "kind": "freelance clients",
+        }
+    )
+
+    (card,) = [e for e in await log.read_after("turn:t9", 0) if e.type == "approval.required"]
+    taken = await approvals.take(redis, user_id=user, approval_id=card.approval_id)
+    assert taken is not None
+    assert taken["payload"]["intent"] == {
+        "what": "Find design agencies that hire freelance illustrators",
+        "kind": "freelance clients",
+    }
