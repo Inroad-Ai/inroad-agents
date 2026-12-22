@@ -15,7 +15,8 @@ SIGNALS = "signals:read"
 COLLECT = "research:collect"
 
 
-# Sourcing's own fetch can give up and hand a page to a browser read, which takes over 15 s.
+# Sourcing's own fetch can hand a page to a browser read (over 15 s), and a search can
+# queue up to 40 s for the provider's shared rate limit.
 READ_PAGE_TIMEOUT = 45.0
 
 
@@ -102,7 +103,9 @@ class Sourcing:
     async def web_search(self, query: str, max_results: int = 8) -> dict[str, Any]:
         """{results: [{url, title, description}], unavailable}. Public pages only."""
         result: dict[str, Any] = await self._post(
-            "/v1/web-search", {"query": query, "max_results": max_results}
+            "/v1/web-search",
+            {"query": query, "max_results": max_results},
+            timeout=READ_PAGE_TIMEOUT,
         )
         return result
 

@@ -160,5 +160,6 @@ async def test_a_page_read_waits_longer_than_other_calls():
     await sourcing.read_page("https://a.example/")
     await sourcing.web_search("batteries")
 
-    # Our own fetch can give up and hand the page to a browser read: that takes over 15 s.
-    assert seen[0] >= 40 and seen[1] == 5.0
+    # A page may need a browser read, and a search may queue for the provider's rate
+    # limit: both wait longer than the client's own timeout.
+    assert seen[0] >= 40 and seen[1] >= 40
