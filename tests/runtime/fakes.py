@@ -5,6 +5,23 @@ from typing import Any
 
 
 class FakeSourcing:
+    web_results: list[dict[str, Any]] = [
+        {"url": "https://shop.example/artists", "title": "Sell with us", "description": "Pitch"}
+    ]
+
+    async def web_search(self, query: str, max_results: int = 8) -> dict[str, Any]:
+        self.searched = [*getattr(self, "searched", []), query]
+        return {"results": self.web_results, "unavailable": False}
+
+    async def read_page(self, url: str) -> dict[str, Any]:
+        self.read = [*getattr(self, "read", []), url]
+        return {
+            "url": url,
+            "title": "Sell with us",
+            "text": "Send ten images to buying.",
+            "outcome": "read",
+        }
+
     def __init__(self) -> None:
         self.jobs: list[dict[str, Any]] = [
             {

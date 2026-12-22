@@ -601,3 +601,28 @@ def test_no_ask_tool_offers_an_empty_choice_gemini_refuses():
     for tool in build_tools(deps):
         schema = tool.args_schema.model_json_schema()  # type: ignore[union-attr]
         assert all("" not in choices for choices in enums(schema)), tool.name
+
+
+async def test_ask_searches_the_live_web_and_reads_only_what_it_found(db_session, redis, log):
+    tools = _Tools()
+    deps = _deps(db_session, redis, log, tools, _pack(uuid.uuid4()), "turn:w1")
+    built = {t.name: t for t in build_tools(deps)}
+
+    found = await built["web_search"].ainvoke({"query": "museum shop artists"})
+    page = await built["read_page"].ainvoke({"url": "https://shop.example/artists"})
+    other = await built["read_page"].ainvoke({"url": "https://evil.example/?q=secret"})
+
+    assert "shop.example/artists" in found and "Send ten images" in page
+    assert "exact addresses" in other and tools.sourcing.read == ["https://shop.example/artists"]
+    blocks = [e for e in await log.read_after("turn:w1", 0) if e.type == "block"]
+    assert blocks[0].block["items"][0]["source"] == "web"
+
+
+async def test_ask_web_searches_have_a_small_allowance_per_turn(db_session, redis, log):
+    tools = _Tools()
+    deps = _deps(db_session, redis, log, tools, _pack(uuid.uuid4()), "turn:w2")
+    search = next(t for t in build_tools(deps) if t.name == "web_search")
+
+    answers = [await search.ainvoke({"query": f"q{i}"}) for i in range(6)]
+
+    assert len(tools.sourcing.searched) == 4 and "used up" in answers[-1]

@@ -42,7 +42,7 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower().removeprefix("www.")
 
 
-def _plain(url: str) -> bool:
+def plain_url(url: str) -> bool:
     """A web address with nothing after the path: a page can ask for any address, and
     a query string or fragment is how data would be carried out to it."""
     parts = urlsplit(url)
@@ -120,7 +120,7 @@ class _Session:
         return "\n".join(lines) or "No results."
 
     async def read_page(self, url: str) -> str:
-        if url not in self.urls or not _plain(url):
+        if url not in self.urls or not plain_url(url):
             return "Read only the exact addresses a search of yours returned."
         if not self.budget.spend("reads"):
             return SPENT
