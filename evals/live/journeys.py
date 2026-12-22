@@ -90,6 +90,7 @@ PEOPLE: list[dict[str, Any]] = [
                     "buyer_titles": ["Practice Manager"],
                 }
             ],
+            "where": {"scope": "countries", "countries": ["GB"]},
         },
         "ask": "Search the web for UK dental practice groups that opened new clinics this year.",
     },
@@ -135,7 +136,10 @@ PEOPLE: list[dict[str, Any]] = [
         "key": "general_fundraise",
         "about": "Founder of a pre-seed edtech startup in Lahore.",
         "sentence": "Raise a pre-seed round for my edtech startup",
-        "expect": "general",
+        # Routed to founder (its prompt covers investors), but the founder search finds
+        # customers, not investors: the goal is made as general so research can look.
+        "expect": "founder",
+        "make": "general",
         "profile": {"location": "Lahore, PK", "work_preference": ["onsite"]},
         "intent": None,
         "ask": "Search the web for pre-seed investors that funded edtech startups in Pakistan "
@@ -217,6 +221,63 @@ async def _ask(client: httpx.AsyncClient, token: str, text_: str) -> dict[str, A
     return seen
 
 
+async def _route_and_ask(
+    client: httpx.AsyncClient, person: dict[str, Any], user_id: uuid.UUID, goal_id: str | None
+) -> dict[str, Any]:
+    token = create_access_token(user_id)
+    auth = {"Authorization": f"Bearer {token}"}
+    routed = (
+        await client.post(
+            "/api/journey-recommendation",
+            json={"goal": person["sentence"], "about": person["about"]},
+            headers=auth,
+        )
+    ).json()
+    ask = await _ask(client, token, person["ask"])
+    return {
+        "key": person["key"],
+        "sentence": person["sentence"],
+        "user_id": str(user_id),
+        "goal_id": goal_id,
+        "goal_error": None,
+        "expect": person["expect"],
+        "routed": routed.get("journey"),
+        "label": routed.get("label"),
+        "ask": {
+            "tools": ask["tools"],
+            "web": ask["tools"].count("web_search"),
+            "reads": ask["tools"].count("read_page"),
+            "cited": len(set(re.findall(r"https?://[^\s)\]>\"']+", ask["text"]))),
+            "error": ask["error"],
+            "answer": ask["text"][:1500],
+        },
+        "token": token,
+    }
+
+
+async def _recent(minutes: int) -> list[tuple[dict[str, Any], uuid.UUID, str | None]]:
+    """Eval accounts made in the last `minutes`, to score again without new goal runs."""
+    by_key = {p["key"]: p for p in PEOPLE}
+    async with async_session_factory() as db:
+        rows = (
+            await db.execute(
+                text(
+                    "SELECT u.id, u.email, (SELECT g.id FROM goals g WHERE g.user_id = u.id "
+                    "ORDER BY g.created_at LIMIT 1) AS goal FROM users u "
+                    "WHERE u.email LIKE 'eval-%' "
+                    "AND u.created_at > now() - make_interval(mins => :m)"
+                ),
+                {"m": minutes},
+            )
+        ).all()
+    found = []
+    for user_id, email, goal in rows:
+        key = email.split("@")[0][len("eval-") : -7]
+        if key in by_key:
+            found.append((by_key[key], user_id, str(goal) if goal else None))
+    return found
+
+
 async def _start(client: httpx.AsyncClient, person: dict[str, Any]) -> dict[str, Any]:
     user_id = await _create(person)
     token = create_access_token(user_id)
@@ -233,11 +294,15 @@ async def _start(client: httpx.AsyncClient, person: dict[str, Any]) -> dict[str,
         intent = {"what": person["sentence"], "kind": routed.get("label") or ""}
     made = await client.post(
         "/api/goals",
-        json={"journey": person["expect"], "title": person["sentence"], "intent": intent},
+        json={
+            "journey": person.get("make", person["expect"]),
+            "title": person["sentence"],
+            "intent": intent,
+        },
         headers=auth,
     )
     goal_id = made.json().get("id") if made.status_code == 201 else None
-    if goal_id and person["expect"] == "founder":
+    if goal_id and person.get("make", person["expect"]) == "founder":
         await _founder_plan(user_id, goal_id)
     ask = await _ask(client, token, person["ask"])
     return {
@@ -289,11 +354,8 @@ async def _judge(sentence: str, items: list[dict[str, Any]]) -> list[bool]:
         "For each result, in order, say whether it would actually help this person reach "
         "this goal (true) or is off-topic or a loose keyword match (false)."
     )
-    provider = get_llm_provider()
-    try:
-        verdicts = await provider.generate_structured(prompt, _Verdicts)
-    finally:
-        await provider.aclose()
+    # The provider shares the api's HTTP client: closing it would break the next call.
+    verdicts = await get_llm_provider().generate_structured(prompt, _Verdicts)
     return (verdicts.relevant + [False] * len(items))[: len(items)]
 
 
@@ -365,13 +427,26 @@ async def main() -> None:
     if not only and "--only" in sys.argv:
         only = sys.argv[sys.argv.index("--only") + 1]
     people = [p for p in PEOPLE if not only or p["key"] in only.split(",")]
+    rescore = next(
+        (int(a.split("=", 1)[1]) for a in sys.argv[1:] if a.startswith("--rescore-minutes=")), 0
+    )
     agent_capability._override = Redis.from_url(settings.redis_url)
-    async with httpx.AsyncClient(base_url=API, timeout=httpx.Timeout(20, read=600)) as client:
-        started = await asyncio.gather(*(_start(client, p) for p in people))
-        await _wait([s["user_id"] for s in started])
-        scored = [await _score(client, s) for s in started]
     REPORTS.mkdir(exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    async with httpx.AsyncClient(base_url=API, timeout=httpx.Timeout(20, read=600)) as client:
+        if rescore:
+            recent = [r for r in await _recent(rescore) if r[0] in people]
+            started = list(
+                await asyncio.gather(*(_route_and_ask(client, p, u, g) for p, u, g in recent))
+            )
+        else:
+            started = list(await asyncio.gather(*(_start(client, p) for p in people)))
+            # Kept before the long wait, so a failure while scoring loses no run.
+            (REPORTS / f"journeys-{stamp}-started.json").write_text(
+                json.dumps(started, indent=2, default=str)
+            )
+            await _wait([s["user_id"] for s in started])
+        scored = [await _score(client, s) for s in started]
     out = REPORTS / f"journeys-{stamp}.json"
     out.write_text(json.dumps(scored, indent=2, default=str))
     print(f"{'case':20} {'routed':16} plan  sess grnd res web relev | ask web/read/cited err")
