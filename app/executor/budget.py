@@ -17,6 +17,8 @@ class RunBudget:
     sessions: int = 12
     seconds: float = 25 * 60
     started: float = field(default_factory=time.monotonic)
+    # Set when the search provider is down or out of credit: no round may count on it.
+    web_down: bool = False
 
     def expired(self) -> bool:
         return time.monotonic() - self.started > self.seconds

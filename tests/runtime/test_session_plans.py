@@ -380,3 +380,41 @@ async def test_a_run_cancelled_by_a_goal_change_leaves_no_old_suggestions(
     assert status == "cancelled"
     episode = await db_session.scalar(select(Episode).where(Episode.plan_id == plan.id))
     assert episode is None
+
+
+async def test_with_live_search_down_no_review_round_runs_and_the_outcome_says_so(
+    db_session, log, monkeypatch
+):
+    goal_id = uuid.uuid4()
+    api = _Api(_goal("freelance", goal_id))
+    _tools(monkeypatch, api)
+    asked: list[int] = []
+
+    async def propose(user_id, goal, profile, resolver, *, tried, past, request=None):
+        asked.append(1)
+        return ["Look at climate firms on the web"]
+
+    async def suggest(*args, **kwargs):
+        return []
+
+    async def search_down(self, query):
+        self.budget.web_down = True
+        return "Live web search is not available right now. Use our own data."
+
+    script = [
+        AIMessage("", tool_calls=[{"name": "web_search", "args": {"query": "x"}, "id": "w"}]),
+        AIMessage("", tool_calls=[_report_call()]),
+    ]
+
+    async def model(ctx):
+        return ScriptedModel(script=list(script))
+
+    monkeypatch.setattr(sessions, "propose", propose)
+    monkeypatch.setattr(sessions, "suggest", suggest)
+    monkeypatch.setattr(session_agent._Session, "web_search", search_down)
+    monkeypatch.setattr(session_agent, "_model", model)
+
+    status, finished, plan = await _execute(db_session, log, uuid.uuid4(), goal_id)
+
+    assert asked == [1]  # the first plan only: no review round on a dead search
+    assert "live web search was not available" in finished.summary.lower()

@@ -249,7 +249,7 @@ async def _more_rounds(
         done = _session_results(plan, results)
         if not done or sum(len(r.items) for r in done) >= ENOUGH_FINDINGS:
             break
-        if budget.expired() or budget.sessions <= 0:
+        if budget.expired() or budget.sessions <= 0 or budget.web_down:
             break
         if await repository.is_cancelled(db, user_id=ctx.user_id, plan_id=plan_id):
             break
@@ -461,6 +461,8 @@ async def execute(
             )
         status, error_code = outcome_of(results, {m.id for m in plan.missions if m.agent in SAVERS})
         outcome = outcome_line(plan, results) + _session_line(plan, results)
+        if budget.web_down:
+            outcome += " Live web search was not available, so this run used our own data only."
         summaries = {k: r.summary for k, r in results.items()}
         next_steps = (
             await _next_steps(user_id, goal, tools.keys, plan, results, tried)

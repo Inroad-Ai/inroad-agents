@@ -81,9 +81,14 @@ async def goal_plan(
     """Where the goal's newest plan stands and what its missions have done."""
     plan = await repository.latest_plan_for_goal(db, user_id=user_id, goal_id=goal_id)
     if plan is None:
-        return {"status": "none", "steps": []}
+        return {"status": "none", "steps": [], "summary": ""}
     events = await request.app.state.event_log.read_after(service.stream_key(plan.id), 0)
-    return {"status": plan.status, "steps": service.steps_from(events)}
+    ended = [e for e in events if e.type == "plan.finished"]
+    return {
+        "status": plan.status,
+        "steps": service.steps_from(events),
+        "summary": ended[-1].summary if ended else "",
+    }
 
 
 @goal_router.get(

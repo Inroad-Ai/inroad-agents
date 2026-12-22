@@ -127,6 +127,7 @@ class _Session:
             return SPENT
         found = await self.ctx.sourcing.web_search(query)
         if found.get("unavailable"):
+            self.budget.web_down = True
             return "Live web search is not available right now. Use our own data."
         results = found.get("results", [])[:8]
         self.urls |= {r["url"] for r in results}
