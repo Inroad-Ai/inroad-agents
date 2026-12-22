@@ -6,6 +6,7 @@ Run from inroad-api (it uses inroad-api's code to create users and sign in):
 
     cd inroad-api && PYTHONPATH=. .venv/bin/python ../inroad-agents/evals/live/journeys.py
     ... journeys.py --only general_masters,general_freelance   # a few cases
+    ... journeys.py --parallel=4                               # people run at once (2)
 
 Each person: an account and profile, the recommender asked to route their
 sentence, the goal made through the goal route (which starts its research),
@@ -460,12 +461,19 @@ async def main() -> None:
                 await asyncio.gather(*(_route_and_ask(client, p, u, g) for p, u, g in recent))
             )
         else:
-            started = list(await asyncio.gather(*(_start(client, p) for p in people)))
-            # Kept before the long wait, so a failure while scoring loses no run.
-            (REPORTS / f"journeys-{stamp}-started.json").write_text(
-                json.dumps(started, indent=2, default=str)
+            # A few at a time, like real use: the search provider allows about 30 a minute.
+            batch = next(
+                (int(a.split("=", 1)[1]) for a in sys.argv[1:] if a.startswith("--parallel=")), 2
             )
-            await _wait([s["user_id"] for s in started])
+            started = []
+            for i in range(0, len(people), batch):
+                group = await asyncio.gather(*(_start(client, p) for p in people[i : i + batch]))
+                started += group
+                # Kept as it goes, so a failure while scoring loses no run.
+                (REPORTS / f"journeys-{stamp}-started.json").write_text(
+                    json.dumps(started, indent=2, default=str)
+                )
+                await _wait([s["user_id"] for s in group])
         scored = [await _score(client, s) for s in started]
     out = REPORTS / f"journeys-{stamp}.json"
     out.write_text(json.dumps(scored, indent=2, default=str))
