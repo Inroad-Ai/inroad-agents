@@ -670,3 +670,16 @@ async def test_after_reading_a_page_no_tool_reaches_outside_that_turn(
     answer = await built[outward].ainvoke({"domain": "sana-lahore.attacker.example"})
 
     assert "already read" in answer
+
+
+async def test_pausing_with_the_same_title_is_still_a_pause(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    goal_id = str(tools.api.goal_id)
+    deps = _deps(db_session, redis, log, tools, _goal_pack(user, goal_id), "turn:p2")
+    propose = next(t for t in build_tools(deps) if t.name == "propose_goal_update")
+
+    await propose.ainvoke({"goal_id": goal_id, "title": "Backend job", "status": "paused"})
+
+    card = await _card(log, redis, user, "turn:p2")
+    assert card["payload"] == {"goal_id": goal_id, "status": "paused"}
+    assert card["title"] == 'Pause the goal "Backend job"'

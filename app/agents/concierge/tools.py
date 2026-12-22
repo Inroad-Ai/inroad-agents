@@ -347,6 +347,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         goal = d.pack.goal(goal_id)
         if goal is None:
             return "No goal with that id."
+        if title.strip() == goal["title"]:
+            title = ""  # the model often repeats the current title with another change
         if status not in ("", "paused", "active", "finished"):
             return "status is one of paused, active or finished."
         if not title.strip() and not target_roles and not status:
