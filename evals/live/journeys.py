@@ -416,6 +416,7 @@ async def _score(client: httpx.AsyncClient, started: dict[str, Any]) -> dict[str
         ],
         "grounded_findings": grounded,
         "web_down": "not available" in summary.lower(),
+        "web_partial": "some live web searches failed" in summary.lower(),
         "outcome": summary,
         "results": len(items),
         "results_from_web": web_found,
@@ -467,6 +468,7 @@ async def main() -> None:
             f"{s['grounded_findings']:4} {s['results']:3} {s['results_from_web']:3} "
             f"{s['relevant_share']!s:5} | {ask['web']}/{ask['reads']}/{ask['cited']} "
             f"{ask['error'] or ''}{' WEB DOWN' if s['web_down'] else ''}"
+            f"{' some searches failed' if s['web_partial'] else ''}"
         )
     print(f"\nreport: {out}")
 
