@@ -258,7 +258,7 @@ async def _more_rounds(
             ctx.user_id, ctx.goal, ctx.profile, keys, tried=tried, past=f"{past}\n- {found}"
         )
         extra = sessions.round_plan(plan, more)
-        if not extra.missions:
+        if extra is None:
             break
         tried += [m.brief["objective"] for m in extra.missions]
         plan = plan.model_copy(update={"missions": [*plan.missions, *extra.missions]})

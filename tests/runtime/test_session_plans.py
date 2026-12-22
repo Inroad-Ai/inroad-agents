@@ -80,6 +80,18 @@ def test_a_round_adds_only_new_sessions_with_fresh_ids():
     assert more.missions[0].id not in _ids(base)
 
 
+def test_a_later_round_has_room_of_its_own_after_earlier_rounds_filled_the_plan():
+    base = sessions.with_sessions(
+        default_plan(GOAL, {}, handed_off=True), [f"Look {i} " * 3 for i in range(6)]
+    )
+
+    more = sessions.round_plan(base, ["Find founders at events"])
+    none = sessions.round_plan(base, [])
+
+    assert more is not None and [m.agent for m in more.missions] == ["research_session"]
+    assert none is None
+
+
 class _Model:
     def __init__(self, answer: Any) -> None:
         self.answer = answer

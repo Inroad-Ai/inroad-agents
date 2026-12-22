@@ -49,9 +49,8 @@ def _sessions_in(plan: PlanSpec) -> int:
     return sum(m.agent == SESSION for m in plan.missions)
 
 
-def _new(plan: PlanSpec, objectives: list[str]) -> list[MissionSpec]:
-    room = max(0, MAX_PARALLEL_SESSIONS - _sessions_in(plan))
-    chosen = objectives[:room]
+def _new(plan: PlanSpec, objectives: list[str], room: int) -> list[MissionSpec]:
+    chosen = objectives[: max(0, room)]
     return [
         MissionSpec(id=mission_id, agent=SESSION, brief={"objective": objective})
         for mission_id, objective in zip(_next_ids(plan, len(chosen)), chosen, strict=True)
@@ -61,7 +60,7 @@ def _new(plan: PlanSpec, objectives: list[str]) -> list[MissionSpec]:
 def with_sessions(plan: PlanSpec, objectives: list[str]) -> PlanSpec:
     """The plan with one session per objective, run beside its required missions and
     finished before the writers, who then also write to people the sessions found."""
-    added = _new(plan, objectives)
+    added = _new(plan, objectives, MAX_PARALLEL_SESSIONS - _sessions_in(plan))
     if not added:
         return plan
     writers = [m for m in plan.missions if m.agent == "outreach_handoff"]
@@ -71,9 +70,11 @@ def with_sessions(plan: PlanSpec, objectives: list[str]) -> PlanSpec:
     return plan.model_copy(update={"missions": [*rest, *added, *updated]})
 
 
-def round_plan(plan: PlanSpec, objectives: list[str]) -> PlanSpec:
-    """Only the new sessions of a review round, with ids that continue the plan's."""
-    return PlanSpec(missions=_new(plan, objectives), rationale="A further round of research")
+def round_plan(plan: PlanSpec, objectives: list[str]) -> PlanSpec | None:
+    """Only the new sessions of a review round, with ids that continue the plan's; none
+    without objectives. A round runs after the earlier ones, so it has its own room."""
+    added = _new(plan, objectives, MAX_PARALLEL_SESSIONS)
+    return PlanSpec(missions=added, rationale="A further round of research") if added else None
 
 
 def _clean(objectives: list[str], tried: list[str]) -> list[str]:
