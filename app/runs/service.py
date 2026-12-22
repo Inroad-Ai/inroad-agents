@@ -306,6 +306,10 @@ _CANNOT_SEARCH = {
 _OPENS_RUNS = ("job_seeker", "founder", "meet_people")
 
 
+class PlanCancelled(Exception):
+    """The goal changed while this plan was being planned."""
+
+
 async def _open_search(
     db: AsyncSession,
     api: InroadApi,
@@ -423,9 +427,10 @@ async def execute(
             chosen = (asked + proposed)[: sessions.MAX_OBJECTIVES]
             tried += chosen
             plan = validate_plan(sessions.with_sessions(plan, chosen), allow_handoff_only=True)
-        await repository.start_plan(
+        if not await repository.start_plan(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
-        )
+        ):
+            raise PlanCancelled
         await db.commit()
         await emitter.emit(plan_ready(plan_id, plan, planner))
         ctx = MissionContext(
@@ -475,6 +480,9 @@ async def execute(
                 "suggestions": next_steps,
             },
         )
+    except PlanCancelled:
+        status, error_code = "cancelled", "goal_changed"
+        outcome = "The goal changed, so this run stopped and a new one started."
     except SearchAlreadyRunning:
         status, error_code = "cancelled", "search_running"
         outcome = "A search for this goal is already running. Its companies show when it ends."

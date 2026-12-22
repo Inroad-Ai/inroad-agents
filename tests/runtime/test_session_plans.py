@@ -326,3 +326,30 @@ async def test_a_goal_change_cancels_the_goals_earlier_plans(db_session):
         await repository.get_plan(db_session, user_id=user, plan_id=other.id)
     ).status == "pending"
     assert (await repository.get_plan(db_session, user_id=user, plan_id=new)).status == "pending"
+
+
+async def test_a_plan_cancelled_while_it_was_planning_is_not_started(db_session):
+    from app.runs import repository
+
+    user, goal = uuid.uuid4(), uuid.uuid4()
+    plan = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        api_run_id=None,
+        trigger="suggestion",
+        goal_intent_version=None,
+    )
+    await repository.cancel_goal_plans(db_session, user_id=user, goal_id=goal)
+
+    started = await repository.start_plan(
+        db_session,
+        user_id=user,
+        plan_id=plan.id,
+        plan=default_plan(GOAL, {}),
+        planner="playbook",
+    )
+
+    assert started is False
+    row = await repository.get_plan(db_session, user_id=user, plan_id=plan.id)
+    assert row is not None and row.status == "cancelled"

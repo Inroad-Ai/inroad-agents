@@ -125,10 +125,11 @@ async def claim_api_run(
 
 async def start_plan(
     db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, plan: PlanSpec, planner: str
-) -> None:
-    await db.execute(
+) -> bool:
+    """False when the plan was cancelled while it was being planned."""
+    result = await db.execute(
         update(Plan)
-        .where(Plan.user_id == user_id, Plan.id == plan_id)
+        .where(Plan.user_id == user_id, Plan.id == plan_id, Plan.status == "pending")
         .values(
             status="running",
             plan=plan.model_dump(),
@@ -136,6 +137,7 @@ async def start_plan(
             lease_expires_at=func.clock_timestamp() + LEASE,
         )
     )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
 async def cancel_goal_plans(db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID) -> int:
