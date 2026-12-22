@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.agents.concierge.graph import build_graph
 from app.agents.concierge.tools import TurnDeps, build_tools
+from app.connectors.base import ConnectorUnavailable
 from app.context.builder import ContextPack
 from app.conversations import approvals
 from app.streaming.emitter import Emitter
@@ -185,6 +186,35 @@ async def test_an_approved_founder_goal_is_created_without_a_made_up_intent():
         {"journey": "founder", "title": "Find clinics", "intent": {}}
     ]
     assert "product" in note.lower()
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [("goal_limit_reached", "pause"), ("goal_duplicate", "already have a goal like")],
+)
+async def test_a_goal_inroad_api_refuses_is_explained_not_an_error(code, said):
+    from app.conversations.service import _carry_out
+    from tests.runtime.fakes import FakeApi
+
+    class _Refusing(FakeApi):
+        async def create_goal(self, user_id, **kwargs):
+            raise ConnectorUnavailable("x", status=409, code=code)
+
+    class _Connectors:
+        api = _Refusing(uuid.uuid4())
+
+    note = await _carry_out(
+        None,
+        None,
+        None,
+        _Connectors(),
+        uuid.uuid4(),
+        "create_goal",
+        {"journey": "general", "title": "Museum shops", "intent": {"what": "Museum shops"}},
+        True,
+    )
+
+    assert said in note.lower()
 
 
 async def test_outreach_requests_become_a_project_the_person_approves(db_session, redis, log):

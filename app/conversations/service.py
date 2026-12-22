@@ -282,6 +282,13 @@ async def _resume(
         await connectors.aclose()
 
 
+# Why a goal could not be added, in the person's terms; inroad-api's code picks the line.
+GOAL_REFUSALS = {
+    "goal_limit_reached": "I could not add it: you have as many active goals as you can. "
+    "Pause or finish one, then ask again.",
+    "goal_duplicate": "You already have a goal like this one, so I did not add another.",
+}
+
 # Why a send was refused, in the person's terms; inroad-api's code picks the line.
 SEND_REFUSALS = {
     "gmail_not_connected": "your Gmail isn't connected yet (Settings, Integrations).",
@@ -362,12 +369,17 @@ async def _carry_out(
     if kind == "create_goal":
         # The goal's intent is filled from the profile (job seeker) or the product
         # page (founder) in inroad-api; a chat line can't stand in for either.
-        goal = await connectors.api.create_goal(
-            user_id,
-            journey=payload["journey"],
-            title=payload["title"],
-            intent=payload.get("intent") or {},
-        )
+        try:
+            goal = await connectors.api.create_goal(
+                user_id,
+                journey=payload["journey"],
+                title=payload["title"],
+                intent=payload.get("intent") or {},
+            )
+        except ConnectorUnavailable as exc:
+            if exc.code in GOAL_REFUSALS:
+                return GOAL_REFUSALS[exc.code]
+            raise
         if payload["journey"] == "meet_people":
             return f'Added the goal "{goal["title"]}". The first search has started.'
         if payload["journey"] == "founder":
