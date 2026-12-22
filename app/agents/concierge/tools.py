@@ -268,7 +268,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         goal_id: str,
         title: str = "",
         target_roles: list[str] | None = None,
-        status: Literal["", "paused", "active", "finished"] = "",
+        status: str = "",
     ) -> str:
         """Change a goal the person already has: rename it, change the roles a job
         search looks for, or pause, resume ("active") or finish it. Use this when they
@@ -278,6 +278,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         goal = d.pack.goal(goal_id)
         if goal is None:
             return "No goal with that id."
+        if status not in ("", "paused", "active", "finished"):
+            return "status is one of paused, active or finished."
         if not title.strip() and not target_roles and not status:
             return "Say what changes: a new title or new target roles, or pause, resume or finish."
         if target_roles and goal["journey"] != "job_seeker":

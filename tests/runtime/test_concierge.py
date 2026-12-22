@@ -566,3 +566,26 @@ async def test_ask_can_propose_a_goal_on_a_new_path(db_session, redis, log):
         "what": "Find design agencies that hire freelance illustrators",
         "kind": "freelance clients",
     }
+
+
+def test_no_ask_tool_offers_an_empty_choice_gemini_refuses():
+    deps = TurnDeps(
+        user_id=uuid.uuid4(),
+        db=None,  # type: ignore[arg-type]
+        redis=None,
+        tools=_Tools(),  # type: ignore[arg-type]
+        pack=_pack(uuid.uuid4()),
+        emitter=None,  # type: ignore[arg-type]
+    )
+
+    def enums(node: Any) -> list[list[Any]]:
+        if isinstance(node, dict):
+            found = [node["enum"]] if "enum" in node else []
+            return found + [e for v in node.values() for e in enums(v)]
+        if isinstance(node, list):
+            return [e for v in node for e in enums(v)]
+        return []
+
+    for tool in build_tools(deps):
+        schema = tool.args_schema.model_json_schema()  # type: ignore[union-attr]
+        assert all("" not in choices for choices in enums(schema)), tool.name
