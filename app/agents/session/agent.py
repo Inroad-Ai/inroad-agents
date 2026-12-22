@@ -68,6 +68,8 @@ class Finding(BaseModel):
     org: str | None = Field(default=None, max_length=160)
     org_domain: str | None = Field(default=None, max_length=253)
     title: str | None = Field(default=None, max_length=160)
+    # For a company: its niche in a few words ("children's book publishing"), so search finds it.
+    industry: str | None = Field(default=None, max_length=80)
 
 
 _SAME = str.maketrans(
@@ -222,7 +224,8 @@ class _Session:
                 self.report,
                 "report",
                 "Finish: the findings, each with kind, name, quote, url, why and, for a "
-                "company, domain; for a person, org, org_domain and title.",
+                "company, domain and industry (its niche in a few words); for a person, "
+                "org, org_domain and title.",
                 _Report,
             ),
         ]
@@ -284,6 +287,7 @@ async def _save(ctx: MissionContext, kept: list[Finding]) -> dict[str, int]:
             "quote": f.quote,
             "url": f.url,
             "country": None,
+            "industry": f.industry if f.kind == "company" else None,
         }
         for f in kept
         if f.kind == "fact" or (f.kind == "company" and _host(f.url) == (f.domain or "").lower())

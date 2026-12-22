@@ -293,3 +293,12 @@ def test_a_true_quote_survives_how_the_page_text_was_split():
     kept = session.ground([finding, made_up], {"https://c.example/mdes": page})
 
     assert [f.quote for f in kept] == [finding["quote"]]
+
+
+async def test_a_found_company_goes_to_the_pool_with_its_industry(model):
+    ctx, web, api = _ctx("founder")
+    model(_script([{**GOOD_COMPANY, "industry": "Battery storage"}]))
+
+    await session.AGENT.run(ctx, session.Brief(objective="Find battery makers"), [])
+
+    assert web.pooled[0]["industry"] == "Battery storage"
