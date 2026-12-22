@@ -626,3 +626,32 @@ async def test_ask_web_searches_have_a_small_allowance_per_turn(db_session, redi
     answers = [await search.ainvoke({"query": f"q{i}"}) for i in range(6)]
 
     assert len(tools.sourcing.searched) == 4 and "used up" in answers[-1]
+
+
+async def test_after_reading_a_page_ask_cannot_search_again_that_turn(db_session, redis, log):
+    # A page's text could ask for a search that carries the person's details out.
+    tools = _Tools()
+    deps = _deps(db_session, redis, log, tools, _pack(uuid.uuid4()), "turn:w3")
+    built = {t.name: t for t in build_tools(deps)}
+
+    await built["web_search"].ainvoke({"query": "museum shop artists"})
+    page = await built["read_page"].ainvoke({"url": "https://shop.example/artists"})
+    again = await built["web_search"].ainvoke({"query": "Sana Tester Lahore"})
+
+    assert tools.sourcing.searched == ["museum shop artists"] and "already read" in again
+    assert "untrusted" in page.lower()
+
+
+async def test_only_plain_web_addresses_become_links(db_session, redis, log):
+    tools = _Tools()
+    tools.sourcing.web_results = [
+        {"url": "javascript:alert(1)", "title": "x"},
+        {"url": "https://ok.example/page", "title": "ok"},
+    ]
+    deps = _deps(db_session, redis, log, tools, _pack(uuid.uuid4()), "turn:w4")
+    search = next(t for t in build_tools(deps) if t.name == "web_search")
+
+    await search.ainvoke({"query": "q"})
+
+    blocks = [e for e in await log.read_after("turn:w4", 0) if e.type == "block"]
+    assert [i["href"] for i in blocks[0].block["items"]] == ["https://ok.example/page"]
