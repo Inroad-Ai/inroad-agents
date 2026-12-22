@@ -159,7 +159,7 @@ PEOPLE: list[dict[str, Any]] = [
 
 
 class _Verdicts(BaseModel):
-    relevant: list[bool] = Field(description="One per result, in order: does it serve the goal?")
+    relevant: list[str] = Field(description='One per result, in order: "yes" or "no".')
 
 
 async def _create(person: dict[str, Any]) -> uuid.UUID:
@@ -355,8 +355,13 @@ async def _judge(sentence: str, items: list[dict[str, Any]]) -> list[bool]:
         "this goal (true) or is off-topic or a loose keyword match (false)."
     )
     # The provider shares the api's HTTP client: closing it would break the next call.
-    verdicts = await get_llm_provider().generate_structured(prompt, _Verdicts)
-    return (verdicts.relevant + [False] * len(items))[: len(items)]
+    try:
+        verdicts = await get_llm_provider().generate_structured(prompt, _Verdicts)
+    except Exception as exc:  # noqa: BLE001 - an unjudged case is reported, not fatal
+        print(f"judge failed: {type(exc).__name__}")
+        return []
+    said = [v.strip().lower().startswith(("y", "t")) for v in verdicts.relevant]
+    return (said + [False] * len(items))[: len(items)]
 
 
 async def _score(client: httpx.AsyncClient, started: dict[str, Any]) -> dict[str, Any]:
@@ -392,7 +397,7 @@ async def _score(client: httpx.AsyncClient, started: dict[str, Any]) -> dict[str
     if goal_id:
         r = await client.get(
             f"/api/goals/{goal_id}/research",
-            headers={"Authorization": f"Bearer {started['token']}"},
+            headers={"Authorization": f"Bearer {create_access_token(uuid.UUID(u))}"},
         )
         if r.status_code == 200:
             body = r.json()
@@ -434,7 +439,10 @@ async def main() -> None:
     REPORTS.mkdir(exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
     async with httpx.AsyncClient(base_url=API, timeout=httpx.Timeout(20, read=600)) as client:
-        if rescore:
+        saved_run = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--from=")), "")
+        if saved_run:
+            started = json.loads(Path(saved_run).read_text())
+        elif rescore:
             recent = [r for r in await _recent(rescore) if r[0] in people]
             started = list(
                 await asyncio.gather(*(_route_and_ask(client, p, u, g) for p, u, g in recent))

@@ -17,8 +17,14 @@ class RunBudget:
     sessions: int = 12
     seconds: float = 25 * 60
     started: float = field(default_factory=time.monotonic)
-    # Set when the search provider is down or out of credit: no round may count on it.
-    web_down: bool = False
+    # Live searches that answered and that did not: a busy provider fails some calls.
+    web_ok: int = 0
+    web_failed: int = 0
+
+    @property
+    def web_down(self) -> bool:
+        """No live search worked in this run: no further round may count on one."""
+        return self.web_failed > 0 and self.web_ok == 0
 
     def expired(self) -> bool:
         return time.monotonic() - self.started > self.seconds

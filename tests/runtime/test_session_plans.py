@@ -398,7 +398,7 @@ async def test_with_live_search_down_no_review_round_runs_and_the_outcome_says_s
         return []
 
     async def search_down(self, query):
-        self.budget.web_down = True
+        self.budget.web_failed += 1
         return "Live web search is not available right now. Use our own data."
 
     script = [
@@ -418,3 +418,13 @@ async def test_with_live_search_down_no_review_round_runs_and_the_outcome_says_s
 
     assert asked == [1]  # the first plan only: no review round on a dead search
     assert "live web search was not available" in finished.summary.lower()
+
+
+def test_live_search_is_down_only_when_no_search_worked():
+    from app.executor.budget import RunBudget
+
+    budget = RunBudget()
+    budget.web_failed += 2
+    assert budget.web_down
+    budget.web_ok += 1
+    assert not budget.web_down and budget.web_failed == 2

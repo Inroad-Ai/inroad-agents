@@ -463,6 +463,8 @@ async def execute(
         outcome = outcome_line(plan, results) + _session_line(plan, results)
         if budget.web_down:
             outcome += " Live web search was not available, so this run used our own data only."
+        elif budget.web_failed:
+            outcome += " Some live web searches failed, so this run may have found less than usual."
         summaries = {k: r.summary for k, r in results.items()}
         next_steps = (
             await _next_steps(user_id, goal, tools.keys, plan, results, tried)
