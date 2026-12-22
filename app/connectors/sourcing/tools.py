@@ -15,6 +15,10 @@ SIGNALS = "signals:read"
 COLLECT = "research:collect"
 
 
+# Sourcing's own fetch can give up and hand a page to a browser read, which takes over 15 s.
+READ_PAGE_TIMEOUT = 45.0
+
+
 class Sourcing:
     def __init__(self, client: SourcingClient) -> None:
         self._client = client
@@ -79,10 +83,15 @@ class Sourcing:
         return list(body["items"]) if body else []
 
     async def _post(
-        self, path: str, body: dict[str, Any], *, idempotent: bool | None = None
+        self,
+        path: str,
+        body: dict[str, Any],
+        *,
+        idempotent: bool | None = None,
+        timeout: float | None = None,
     ) -> Any:
         response = await self._client.request(
-            "POST", path, scope=COLLECT, json=body, idempotent=idempotent
+            "POST", path, scope=COLLECT, json=body, idempotent=idempotent, timeout=timeout
         )
         if response.status_code >= 400:
             raise ConnectorUnavailable(
@@ -100,7 +109,7 @@ class Sourcing:
     async def read_page(self, url: str) -> dict[str, Any]:
         """{url, title, text, outcome}. Read by sourcing (robots.txt respected), kept a week."""
         result: dict[str, Any] = await self._post(
-            "/v1/web-pages/read", {"url": url}, idempotent=True
+            "/v1/web-pages/read", {"url": url}, idempotent=True, timeout=READ_PAGE_TIMEOUT
         )
         return result
 

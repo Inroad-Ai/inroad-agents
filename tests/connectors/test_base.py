@@ -145,3 +145,20 @@ async def test_absolute_or_protocol_relative_path_is_refused():
         with pytest.raises(ValueError):
             await _client(handler).request("GET", bad, scope="research:read")
     assert calls == 0
+
+
+async def test_a_page_read_waits_longer_than_other_calls():
+    from app.connectors.sourcing.tools import Sourcing
+
+    seen: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"url": "https://a.example/", "text": "x"})
+
+    sourcing = Sourcing(_client(handler))  # type: ignore[arg-type]
+    await sourcing.read_page("https://a.example/")
+    await sourcing.web_search("batteries")
+
+    # Our own fetch can give up and hand the page to a browser read: that takes over 15 s.
+    assert seen[0] >= 40 and seen[1] == 5.0

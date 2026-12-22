@@ -216,3 +216,28 @@ async def test_the_session_is_told_only_what_it_needs_of_the_profile(model, monk
     await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
 
     assert "Python" in seen[0] and "Pat" not in seen[0] and "@" not in seen[0]
+
+
+async def test_a_call_with_bad_arguments_is_told_what_to_fix_and_can_try_again(model):
+    ctx, web, api = _ctx("meet_people")
+    script = [
+        _call("search_companies", {"query": "batteries", "country": "Germany"}, "c0"),
+        *_script([GOOD_PERSON]),
+    ]
+    model(script)
+    scripted: list[Any] = []
+
+    async def _model(c: MissionContext) -> ScriptedModel:
+        m = ScriptedModel(script=script)
+        scripted.append(m)
+        return m
+
+    import pytest as _pytest
+
+    with _pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session, "_model", _model)
+        result = await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    told = scripted[0].seen[1][-1].content
+    assert "country" in told and "Fix" in told
+    assert [i["name"] for i in result.items] == ["Ana Climate"]

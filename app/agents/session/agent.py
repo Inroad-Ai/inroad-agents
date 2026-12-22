@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.catalog.base import MissionContext, MissionResult, SubAgent
 from app.core.logging import exception_fields
@@ -227,8 +227,18 @@ async def _loop(model: BaseChatModel, session: _Session, system: str, objective:
             tool = tools.get(call["name"])
             try:
                 content = await tool.ainvoke(call["args"]) if tool else "Unknown tool."
+            except ValidationError as exc:
+                # The model's own arguments: saying which field is wrong lets it call again.
+                fields = "; ".join(
+                    f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:3]
+                )
+                logger.warning("session.tool_args", extra={"extra_fields": {"tool": call["name"]}})
+                content = f"Those arguments were not valid ({fields}). Fix them and call again."
             except Exception as exc:  # noqa: BLE001 - the model is told, the session goes on
-                logger.warning("session.tool_failed", extra={"extra_fields": exception_fields(exc)})
+                logger.warning(
+                    "session.tool_failed",
+                    extra={"extra_fields": {"tool": call["name"], **exception_fields(exc)}},
+                )
                 content = "That tool failed. Carry on without it."
             messages.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+from httpx import USE_CLIENT_DEFAULT
 from tenacity import (
     AsyncRetrying,
     RetryError,
@@ -88,8 +89,10 @@ class ServiceClient:
         params: dict[str, Any] | None = None,
         idempotent: bool | None = None,
         headers: dict[str, str] | None = None,
+        timeout: float | None = None,
     ) -> httpx.Response:
-        """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id)."""
+        """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id).
+        `timeout` replaces the client's own for this one call."""
         _check_path(path)
         if not self._base_url:
             raise ConnectorUnavailable(f"{self._audience} is not configured")
@@ -112,6 +115,7 @@ class ServiceClient:
                         json=json,
                         params=params,
                         headers={**(headers or {}), "Authorization": f"Bearer {token}"},
+                        timeout=USE_CLIENT_DEFAULT if timeout is None else timeout,
                     )
                     if response.status_code in retry_statuses:
                         raise _Retryable
