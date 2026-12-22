@@ -1,7 +1,8 @@
 """Runs a project one step at a time: find, research, people, draft, then
 stop at review for the person's approval. Each step reads what is already
 done and only adds to it, so running a step twice is harmless and a project
-survives a worker restart. Drafts wait in Review; nothing is ever sent."""
+survives a worker restart. Drafts go to Review; whether any are sent follows
+the person's sending mode."""
 
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ STEPS = (
     ("research", "Research each one"),
     ("people", "Find the right person at each"),
     ("draft", "Draft a first message to each person"),
-    ("review", "You review and approve the drafts"),
+    ("review", "You review the drafts"),
 )
 CAPABILITY_TTL_SECONDS = 3 * 60 * 60
 RESEARCH_WAIT = timedelta(minutes=45)
@@ -298,7 +299,10 @@ async def _draft(
     count = len(drafted)
     found = project.note or ""  # what the people step found, kept for the person
     if count:
-        note = f"{count} draft{'' if count == 1 else 's'} waiting in Review. Nothing was sent."
+        note = (
+            f"{count} draft{'' if count == 1 else 's'} in Review. With automatic sending on, "
+            "strong verified ones are sent for you."
+        )
     else:
         note = "No drafts: there was no one to write to."
     note = f"{note} {found}".strip()

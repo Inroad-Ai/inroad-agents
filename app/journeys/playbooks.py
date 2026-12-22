@@ -101,7 +101,13 @@ def founder(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
 
 def founder_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     """A founder run handed off from inroad-api: its own pipeline, stage by stage."""
-    stages = ("customer_search", "buyer_picker", "email_finder", "founder_saver")
+    stages = (
+        "customer_search",
+        "buyer_picker",
+        "email_finder",
+        "founder_saver",
+        "outreach_handoff",
+    )
     return PlanSpec(
         missions=[
             MissionSpec(id=f"m{i}", agent=agent, brief={}, after=[f"m{i - 1}"] if i > 1 else [])
@@ -122,9 +128,28 @@ def job_seeker_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     )
 
 
+def meet_people_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    return PlanSpec(
+        missions=[
+            MissionSpec(id="m1", agent="people_search", brief={}),
+            MissionSpec(id="m2", agent="outreach_handoff", brief={}, after=["m1"]),
+        ],
+        rationale="People to meet, found and written to",
+    )
+
+
+def explore(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    industry = (goal.get("intent") or {}).get("industry") or goal.get("title") or "industry"
+    return PlanSpec(
+        missions=[MissionSpec(id="m1", agent="industry_map", brief={"industry": industry[:80]})],
+        rationale="A map of the industry",
+    )
+
+
 HANDED_OFF: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
     "founder": founder_run,
     "job_seeker": job_seeker_run,
+    "meet_people": meet_people_run,
 }
 
 
@@ -143,6 +168,7 @@ def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
 PLAYBOOKS: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
     "job_seeker": job_seeker,
     "founder": founder,
+    "explore": explore,
 }
 
 

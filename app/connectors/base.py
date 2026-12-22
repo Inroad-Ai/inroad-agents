@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+from httpx import USE_CLIENT_DEFAULT
 from tenacity import (
     AsyncRetrying,
     RetryError,
@@ -31,9 +32,11 @@ class ConnectorUnavailable(RuntimeError):
     """The service could not be reached or kept failing. Never carries the
     upstream body, which can echo user data or internals; only its status."""
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
+    def __init__(self, message: str, *, status: int | None = None, code: str = "") -> None:
         super().__init__(message)
         self.status = status
+        # The callee's error code, safe to act on; never its message.
+        self.code = code
 
 
 class _Retryable(Exception):
@@ -86,8 +89,10 @@ class ServiceClient:
         params: dict[str, Any] | None = None,
         idempotent: bool | None = None,
         headers: dict[str, str] | None = None,
+        timeout: float | None = None,
     ) -> httpx.Response:
-        """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id)."""
+        """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id).
+        `timeout` replaces the client's own for this one call."""
         _check_path(path)
         if not self._base_url:
             raise ConnectorUnavailable(f"{self._audience} is not configured")
@@ -110,6 +115,7 @@ class ServiceClient:
                         json=json,
                         params=params,
                         headers={**(headers or {}), "Authorization": f"Bearer {token}"},
+                        timeout=USE_CLIENT_DEFAULT if timeout is None else timeout,
                     )
                     if response.status_code in retry_statuses:
                         raise _Retryable

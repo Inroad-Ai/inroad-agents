@@ -11,6 +11,7 @@ from arq.connections import ArqRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.base import MissionContext, MissionResult
+from app.catalog.plan import validate_plan
 from app.catalog.registry import CATALOG
 from app.connectors.base import ConnectorUnavailable
 from app.connectors.inroad_api.tools import InroadApi
@@ -18,8 +19,11 @@ from app.context import builder
 from app.core.deps import build_tools
 from app.core.logging import exception_fields
 from app.core.security.capability import Capability
+from app.core.settings import settings
+from app.executor.budget import MAX_ROUNDS, RunBudget
 from app.executor.runner import run_plan
 from app.memory import repository as memory_repository
+from app.planner import sessions
 from app.planner.planner import make_plan
 from app.runs import repository
 from app.streaming.emitter import Emitter
@@ -42,7 +46,10 @@ async def start(
     run_id: uuid.UUID | None,
     trigger: str,
     capability: str | None,
+    request: str | None = None,
 ) -> uuid.UUID:
+    if trigger == "goal_changed":
+        await repository.cancel_goal_plans(db, user_id=user_id, goal_id=goal_id)
     plan = await repository.create_plan(
         db,
         user_id=user_id,
@@ -57,6 +64,7 @@ async def start(
         str(plan.id),
         str(user_id),
         Capability.wrap(capability),
+        request,
         _job_id=f"plan:{plan.id}",
     )
     return plan.id
@@ -112,7 +120,7 @@ def plan_ready(plan_id: Any, plan: Any, planned_by: str) -> PlanReady:
     )
 
 
-SAVERS = ("match_saver", "founder_saver", "job_saver")
+SAVERS = ("match_saver", "founder_saver", "job_saver", "people_search", "industry_map")
 
 
 def _job_search_line(plan: Any, results: dict[str, MissionResult]) -> str:
@@ -129,10 +137,45 @@ def _job_search_line(plan: Any, results: dict[str, MissionResult]) -> str:
     return "Nothing new fit your goal this time."
 
 
+def _journey_line(plan: Any, results: dict[str, MissionResult]) -> str | None:
+    """The line for a journey whose own search ran; None for the older plans."""
+    by_agent = {m.agent: results.get(m.id) for m in plan.missions}
+    for agent, done, stuck in (
+        (
+            "founder_saver",
+            "{customers} customers saved. They show on your Customers page.",
+            "The customer search did not finish this time. Try again in a moment.",
+        ),
+        (
+            "people_search",
+            "{people} people to meet found, {new} new. They show under People.",
+            "The people search did not finish this time. Try again in a moment.",
+        ),
+        (
+            "industry_map",
+            "Your industry map is ready on Explore.",
+            "Could not map the industry this time. Try again in a moment.",
+        ),
+    ):
+        if agent not in by_agent:
+            continue
+        result = by_agent[agent]
+        if result is None or result.failed:
+            return stuck
+        line = done.format(**result.extra)
+        drafts = by_agent.get("outreach_handoff")
+        if drafts is not None and not drafts.failed and drafts.extra.get("written"):
+            line += f" {drafts.summary}."
+        return line
+    return None
+
+
 def outcome_line(plan: Any, results: dict[str, MissionResult]) -> str:
     """What the plan actually did, for the person: saved, found but unfit, or nothing."""
     if any(m.agent == "job_search" for m in plan.missions):
         return _job_search_line(plan, results)
+    if line := _journey_line(plan, results):
+        return line
     saved = sum(
         len(results[m.id].items)
         for m in plan.missions
@@ -151,35 +194,152 @@ def outcome_line(plan: Any, results: dict[str, MissionResult]) -> str:
     return "Nothing in our data matched this search."
 
 
+# Grounded findings after which a review round is not worth another model call.
+ENOUGH_FINDINGS = 3
+
+
+def _session_results(plan: Any, results: dict[str, MissionResult]) -> list[MissionResult]:
+    return [
+        results[m.id] for m in plan.missions if m.agent == "research_session" and m.id in results
+    ]
+
+
+def _session_line(plan: Any, results: dict[str, MissionResult]) -> str:
+    done = _session_results(plan, results)
+    nouns = (
+        ("companies", "company", "companies"),
+        ("people", "person", "people"),
+        ("facts", "fact", "facts"),
+    )
+    parts = []
+    for key, one, many in nouns:
+        n = sum(r.extra.get(key, 0) for r in done)
+        if n:
+            parts.append(f"{n} {one if n == 1 else many}")
+    return f" Web research also found {', '.join(parts)}." if parts else ""
+
+
+async def _past(
+    db: AsyncSession, user_id: uuid.UUID, goal_id: uuid.UUID | None
+) -> tuple[str, list[str]]:
+    """What earlier runs of this goal did, and the objectives they already tried."""
+    if goal_id is None:
+        return "", []
+    episodes = await memory_repository.goal_episodes(db, user_id=user_id, goal_id=goal_id, limit=5)
+    earlier = [t for e in episodes for t in e.outcome.get("tried", [])]
+    return "\n".join(f"- {e.summary}" for e in episodes[:3]), list(dict.fromkeys(earlier))
+
+
+async def _more_rounds(
+    db: AsyncSession,
+    *,
+    plan: Any,
+    results: dict[str, MissionResult],
+    tried: list[str],
+    plan_id: uuid.UUID,
+    ctx: MissionContext,
+    emitter: Emitter,
+    keys: Any,
+    past: str,
+) -> Any:
+    """Review rounds: while little grounded came back and the allowance lasts, ask for new
+    objectives, knowing what was tried, and run them as sessions beside the finished ones."""
+    budget: RunBudget = ctx.budget
+    for _ in range(MAX_ROUNDS - 1):
+        done = _session_results(plan, results)
+        if not done or sum(len(r.items) for r in done) >= ENOUGH_FINDINGS:
+            break
+        if budget.expired() or budget.sessions <= 0 or budget.web_down:
+            break
+        if await repository.is_cancelled(db, user_id=ctx.user_id, plan_id=plan_id):
+            break
+        found = "; ".join(r.summary for r in done)
+        more = await sessions.propose(
+            ctx.user_id, ctx.goal, ctx.profile, keys, tried=tried, past=f"{past}\n- {found}"
+        )
+        extra = sessions.round_plan(plan, more)
+        if extra is None:
+            break
+        tried += [m.brief["objective"] for m in extra.missions]
+        plan = plan.model_copy(update={"missions": [*plan.missions, *extra.missions]})
+        results.update(await run_plan(db, plan_id=plan_id, plan=extra, ctx=ctx, emitter=emitter))
+    return plan
+
+
+async def _next_steps(
+    user_id: uuid.UUID,
+    goal: dict[str, Any],
+    keys: Any,
+    plan: Any,
+    results: dict[str, MissionResult],
+    tried: list[str],
+) -> list[dict[str, Any]]:
+    found = [
+        f"{i['kind']}: {i['name']}" + (f" ({i['why']})" if i.get("why") else "")
+        for r in _session_results(plan, results)
+        for i in r.items
+    ]
+    suggested = await sessions.suggest(user_id, goal, keys, found=found, tried=tried)
+    return [s.model_dump() for s in suggested]
+
+
 class SearchAlreadyRunning(Exception):
     """Another search for this goal holds the match run; this plan stops."""
 
 
 class GoalCannotSearch(Exception):
-    """inroad-api refused a search on this goal (paused, or not a job search)."""
+    """inroad-api refused a search on this goal; `message` says why."""
+
+    def __init__(self, code: str = "") -> None:
+        super().__init__(code)
+        self.message = _CANNOT_SEARCH.get(
+            code, "This goal can't run a search now. Resume it on the goal page, then try again."
+        )
 
 
-async def _open_job_search(
+_CANNOT_SEARCH = {
+    "founder_product_incomplete": (
+        "Add your product, who it is for and where you sell on the goal, then try again."
+    ),
+}
+# Journeys whose own search inroad-api runs, and agents opens a run for.
+_OPENS_RUNS = ("job_seeker", "founder", "meet_people")
+
+
+class PlanCancelled(Exception):
+    """The goal changed while this plan was being planned."""
+
+
+async def _open_search(
     db: AsyncSession,
     api: InroadApi,
     *,
     user_id: uuid.UUID,
     plan_id: uuid.UUID,
     goal_id: uuid.UUID,
+    journey: str,
+    trigger: str,
 ) -> uuid.UUID | None:
-    """A match run in inroad-api for a job search agents was asked to start,
-    so it runs inroad-api's own search and saves where the web reads. None
-    when inroad-api has no such route or cannot open one now: the older
-    playbook runs instead, as it did before."""
+    """A run in inroad-api for a search agents was asked to start, so it runs
+    the journey's own search and saves where the web reads. None when inroad-api
+    has no such route or cannot open one now: the older playbook runs instead."""
     try:
-        run_id = await api.open_job_search_run(user_id, goal_id)
+        if journey == "founder":
+            run_id = await api.open_founder_run(user_id, goal_id)
+        elif journey == "meet_people":
+            # A day's review looks further, not at the same people again.
+            run_id = await api.open_meet_people_run(
+                user_id, goal_id, find_more=trigger == "daily_review"
+            )
+        else:
+            run_id = await api.open_job_search_run(user_id, goal_id)
     except ConnectorUnavailable as exc:
         if exc.status == 409:
             raise SearchAlreadyRunning from exc
         if exc.status == 422:
-            raise GoalCannotSearch from exc
+            raise GoalCannotSearch(exc.code) from exc
         logger.warning(
-            "plan.job_search_run_unavailable", extra={"extra_fields": {"status": exc.status}}
+            "plan.search_run_unavailable", extra={"extra_fields": {"status": exc.status}}
         )
         return None
     # inroad-api hands back its running run, so another plan may already hold it.
@@ -220,7 +380,7 @@ async def execute(
     row = await repository.get_plan(db, user_id=user_id, plan_id=plan_id)
     if row is None or row.status != "pending":
         return "skipped"
-    api_run_id, goal_id = row.api_run_id, row.goal_id
+    api_run_id, goal_id, trigger = row.api_run_id, row.goal_id, row.trigger
     emitter = Emitter(log, stream_key(plan_id))
     tools = build_tools(capability)
     status: str = "failed"
@@ -232,10 +392,16 @@ async def execute(
         if goal is None:
             error_code = "goal_not_found"
             raise LookupError("goal not found")
-        job_search = goal.get("journey") == "job_seeker"
-        if api_run_id is None and request is None and job_search and goal_id is not None:
-            api_run_id = await _open_job_search(
-                db, tools.api, user_id=user_id, plan_id=plan_id, goal_id=goal_id
+        journey = str(goal.get("journey") or "")
+        if api_run_id is None and request is None and journey in _OPENS_RUNS and goal_id:
+            api_run_id = await _open_search(
+                db,
+                tools.api,
+                user_id=user_id,
+                plan_id=plan_id,
+                goal_id=goal_id,
+                journey=journey,
+                trigger=trigger,
             )
         plan, planner = await make_plan(
             user_id,
@@ -245,9 +411,26 @@ async def execute(
             request=request,
             handed_off=api_run_id is not None,
         )
-        await repository.start_plan(
+        budget = RunBudget()
+        past, tried = await _past(db, user_id, goal_id)
+        if settings.research_sessions_enabled:
+            asked = [request[:300]] if request and len(request) >= 8 else []
+            proposed = await sessions.propose(
+                user_id,
+                goal,
+                pack.profile,
+                tools.keys,
+                tried=[*tried, *asked],
+                past=past,
+                request=request,
+            )
+            chosen = (asked + proposed)[: sessions.MAX_OBJECTIVES]
+            tried += chosen
+            plan = validate_plan(sessions.with_sessions(plan, chosen), allow_handoff_only=True)
+        if not await repository.start_plan(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
-        )
+        ):
+            raise PlanCancelled
         await db.commit()
         await emitter.emit(plan_ready(plan_id, plan, planner))
         ctx = MissionContext(
@@ -259,25 +442,60 @@ async def execute(
             api=tools.api,
             run_id=api_run_id,
             plan_id=plan_id,
+            redis=log.redis,
+            keys=tools.keys,
+            budget=budget,
         )
         results = await run_plan(db, plan_id=plan_id, plan=plan, ctx=ctx, emitter=emitter)
+        if settings.research_sessions_enabled:
+            plan = await _more_rounds(
+                db,
+                plan=plan,
+                results=results,
+                tried=tried,
+                plan_id=plan_id,
+                ctx=ctx,
+                emitter=emitter,
+                keys=tools.keys,
+                past=past,
+            )
         status, error_code = outcome_of(results, {m.id for m in plan.missions if m.agent in SAVERS})
-        outcome = outcome_line(plan, results)
+        outcome = outcome_line(plan, results) + _session_line(plan, results)
+        if budget.web_down:
+            outcome += " Live web search was not available, so this run used our own data only."
+        elif budget.web_failed:
+            outcome += " Some live web searches failed, so this run may have found less than usual."
         summaries = {k: r.summary for k, r in results.items()}
+        next_steps = (
+            await _next_steps(user_id, goal, tools.keys, plan, results, tried)
+            if settings.research_sessions_enabled
+            else []
+        )
+        if await repository.is_cancelled(db, user_id=user_id, plan_id=plan_id):
+            # The goal changed: what this run learned and suggests is about the old goal.
+            raise PlanCancelled
         await memory_repository.add_episode(
             db,
             user_id=user_id,
             goal_id=goal_id,
             plan_id=plan_id,
             summary="; ".join(f"{k}: {v}" for k, v in summaries.items()),
-            outcome={"status": status, **summaries},
+            outcome={
+                "status": status,
+                **summaries,
+                "tried": tried[-30:],
+                "suggestions": next_steps,
+            },
         )
+    except PlanCancelled:
+        status, error_code = "cancelled", "goal_changed"
+        outcome = "The goal changed, so this run stopped and a new one started."
     except SearchAlreadyRunning:
         status, error_code = "cancelled", "search_running"
         outcome = "A search for this goal is already running. Its companies show when it ends."
-    except GoalCannotSearch:
+    except GoalCannotSearch as exc:
         error_code = "goal_cannot_search"
-        outcome = "This goal can't run a search now. Resume it on the goal page, then try again."
+        outcome = exc.message
     except Exception as exc:  # noqa: BLE001 - recorded on the plan and the run
         logger.warning("plan.failed", extra={"extra_fields": exception_fields(exc)})
         # A failed statement aborts the session; without this every write below fails too.

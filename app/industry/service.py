@@ -10,6 +10,7 @@ import logging
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from datetime import date
 from typing import Any
 
 from redis.asyncio import Redis
@@ -88,6 +89,12 @@ async def build(sourcing: Any, write: Writer, *, industry: str) -> dict[str, Any
     }
     data["primer"] = await _quietly(lambda: write(data), "") if companies or jobs else ""
     return data
+
+
+def job_id_for(user_id: uuid.UUID, industry: str, day: date) -> str:
+    """One map per person, industry and day, whoever asks for it."""
+    name = f"{user_id}:{' '.join(industry.split()).lower()}:{day.isoformat()}"
+    return uuid.uuid5(uuid.NAMESPACE_URL, name).hex
 
 
 def _key(job_id: str) -> str:

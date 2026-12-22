@@ -1,12 +1,11 @@
-"""First messages written by inroad-api's own drafting, so the evidence, the checks
-and the journey's writer are the ones the app uses. Nothing is sent from here."""
+"""The fallback against an inroad-api without the writer's routes: its own drafting,
+so the evidence checks still apply. Nothing is sent from here."""
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any, Protocol
 
-from app.agents.message_writer.agent import Message
 from app.connectors.base import ConnectorUnavailable
 
 OUTREACH_WAIT_SECONDS = 120
@@ -32,9 +31,9 @@ class _Api(Protocol):
 
 async def written_by_api(
     api: _Api, user_id: Any, goal_id: str, person_id: str, angle: str
-) -> Message:
-    """Starts the draft, waits for the worker, and returns the email. Raises DraftNotWritten
-    with the reason when there is no draft."""
+) -> tuple[str, str]:
+    """Starts the draft, waits for the worker and returns (subject, body). Raises
+    DraftNotWritten with the reason when there is no draft."""
     try:
         run = await api.start_outreach_draft(
             user_id, goal_id, person_id, angle=angle[:MAX_ANGLE_CHARS]
@@ -55,7 +54,7 @@ async def written_by_api(
     email = next((d for d in result.get("drafts", []) if d.get("channel") == "email"), None)
     if email is None:
         raise DraftNotWritten("No email was drafted for this person.")
-    return Message(subject=email["subject"], body=email["body"])
+    return email["subject"], email["body"]
 
 
 def _failure(result: dict[str, Any]) -> str:

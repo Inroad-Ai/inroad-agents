@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.catalog.registry import CATALOG, HANDOFF_ONLY
+from app.executor.budget import MAX_PARALLEL_SESSIONS
 
 MAX_MISSIONS = 8
 SCOUTS = frozenset({"role_scout", "company_scout", "customer_scout"})
@@ -55,6 +56,8 @@ def validate_plan(plan: PlanSpec, *, allow_handoff_only: bool = False) -> PlanSp
     """Unknown agents, bad briefs (limits above the agent's cap included),
     unknown or forward dependencies and cycles are all refused, and so are
     the founder pipeline stages unless this is a handed-off founder run."""
+    if sum(m.agent == "research_session" for m in plan.missions) > MAX_PARALLEL_SESSIONS:
+        raise InvalidPlan("too many research sessions in one plan")
     seen: set[str] = set()
     agents: dict[str, str] = {}
     briefs: dict[str, dict[str, Any]] = {}

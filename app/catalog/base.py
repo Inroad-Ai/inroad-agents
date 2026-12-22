@@ -26,6 +26,11 @@ class MissionContext:
     api: InroadApi
     run_id: uuid.UUID | None = None
     plan_id: uuid.UUID | None = None
+    # Redis and the person's model keys, for agents that keep a result or write.
+    redis: Any = None
+    keys: Any = None
+    # The run's allowance of live research, shared by its sessions.
+    budget: Any = None
 
 
 @dataclass

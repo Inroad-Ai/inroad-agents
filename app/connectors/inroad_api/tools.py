@@ -22,6 +22,35 @@ class SendRefused(Exception):
         self.code = code
 
 
+def _error_code(response: Any) -> str:
+    try:
+        return str((response.json().get("error") or {}).get("code") or "")[:60]
+    except ValueError:
+        return ""
+
+
+class DraftRejected(Exception):
+    """The message broke a rule; `reason` says which, so it can be written again."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class DraftRefused(Exception):
+    """No message may be written to this person now. `message` is inroad-api's
+    own wording for the person, `code` its reason."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.message = message
+
+
+class NotSupported(Exception):
+    """This inroad-api has no such route yet: use what worked before."""
+
+
 class InroadApi:
     """Every call carries the capability inroad-api minted for this turn or
     run; without it inroad-api acts for nobody."""
@@ -38,7 +67,9 @@ class InroadApi:
         response = await self._client.request(method, path, scope=scope, headers=headers, **kwargs)
         if response.status_code >= 400:
             raise ConnectorUnavailable(
-                f"inroad-api answered {response.status_code}", status=response.status_code
+                f"inroad-api answered {response.status_code}",
+                status=response.status_code,
+                code=_error_code(response),
             )
         return response.json() if response.content else None
 
@@ -72,9 +103,11 @@ class InroadApi:
         *,
         title: str | None = None,
         target_roles: list[str] | None = None,
+        status: str | None = None,
     ) -> dict[str, Any]:
         """Changes a goal the person already has; adds nothing."""
-        body = {k: v for k, v in {"title": title, "target_roles": target_roles}.items() if v}
+        wanted = {"title": title, "target_roles": target_roles, "status": status}
+        body = {k: v for k, v in wanted.items() if v}
         return await self._json(
             "PATCH", f"/internal/v1/users/{user_id}/goals/{goal_id}", scope=WRITE, json=body
         )
@@ -200,6 +233,61 @@ class InroadApi:
             "GET",
             f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/runs/{run_id}",
             scope=READ,
+        )
+        return result
+
+    async def _outreach(self, method: str, path: str, *, scope: str, **kwargs: Any) -> Any:
+        headers = {"X-Inroad-Capability": self._capability} if self._capability else None
+        response = await self._client.request(method, path, scope=scope, headers=headers, **kwargs)
+        if response.status_code < 400:
+            return response.json()
+        if response.status_code >= 500:
+            raise ConnectorUnavailable(
+                f"inroad-api answered {response.status_code}", status=response.status_code
+            )
+        error = response.json().get("error") or {}
+        code, message = str(error.get("code") or ""), str(error.get("message") or "")
+        if response.status_code == 404 and code in ("", "http_error"):
+            raise NotSupported(path)
+        if code == "draft_rejected":
+            raise DraftRejected(message)
+        raise DraftRefused(code, message)
+
+    def _person_path(self, user_id: Any, goal_id: Any, person_id: Any, step: int) -> str:
+        return f"/internal/v1/users/{user_id}/goals/{goal_id}/people/{person_id}/outreach/{step}"
+
+    async def outreach_brief(
+        self,
+        user_id: uuid.UUID,
+        goal_id: Any,
+        person_id: Any,
+        sequence_index: int,
+        angle: str = "",
+    ) -> dict[str, Any]:
+        """What the message may be written from. Holds the sender's background:
+        used for this one message, never kept."""
+        result: dict[str, Any] = await self._outreach(
+            "GET",
+            f"{self._person_path(user_id, goal_id, person_id, sequence_index)}/brief",
+            scope=READ,
+            params={"angle": angle} if angle else None,
+        )
+        return result
+
+    async def submit_outreach(
+        self,
+        user_id: uuid.UUID,
+        goal_id: Any,
+        person_id: Any,
+        sequence_index: int,
+        **message: Any,
+    ) -> dict[str, Any]:
+        """Checked and saved by inroad-api; see DraftRejected and DraftRefused."""
+        result: dict[str, Any] = await self._outreach(
+            "POST",
+            f"{self._person_path(user_id, goal_id, person_id, sequence_index)}/submit",
+            scope=WRITE,
+            json=message,
         )
         return result
 
@@ -408,3 +496,55 @@ class InroadApi:
             json={"user_id": str(user_id), "status": status, "error_code": error_code},
             idempotent=True,
         )
+
+    async def _open_run(self, path: str, **params: Any) -> uuid.UUID:
+        body = await self._json("POST", path, scope=WRITE, params=params or None)
+        return uuid.UUID(str(body["run_id"]))
+
+    async def open_founder_run(self, user_id: uuid.UUID, goal_id: Any) -> uuid.UUID:
+        """A customer search agents works on itself, already handed off."""
+        return await self._open_run(f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs")
+
+    async def open_meet_people_run(
+        self, user_id: uuid.UUID, goal_id: Any, *, find_more: bool = False
+    ) -> uuid.UUID:
+        return await self._open_run(
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/meet-people/runs",
+            **({"find_more": "true"} if find_more else {}),
+        )
+
+    def _meet_stage(self, user_id: Any, goal_id: Any, run_id: Any) -> str:
+        return (
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/meet-people/runs/{run_id}/stages/search"
+        )
+
+    async def start_meet_people_stage(self, user_id: uuid.UUID, goal_id: Any, run_id: Any) -> None:
+        await self._json("POST", self._meet_stage(user_id, goal_id, run_id), scope=WRITE)
+
+    async def meet_people_stage(
+        self, user_id: uuid.UUID, goal_id: Any, run_id: Any
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await self._json(
+            "GET", self._meet_stage(user_id, goal_id, run_id), scope=READ
+        )
+        return result
+
+    async def found_people(
+        self, user_id: uuid.UUID, goal_id: Any, people: list[dict[str, Any]]
+    ) -> int:
+        """People a research session read about, saved to the goal; returns how many were new."""
+        body = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/people-found",
+            scope=WRITE,
+            json={"people": people},
+            idempotent=True,
+        )
+        return int(body["saved"])
+
+    async def goal_results(self, user_id: uuid.UUID, goal_id: Any) -> dict[str, Any]:
+        """The goal's latest search and what it found; never an email address."""
+        result: dict[str, Any] = await self._json(
+            "GET", f"/internal/v1/users/{user_id}/goals/{goal_id}/results", scope=READ
+        )
+        return result

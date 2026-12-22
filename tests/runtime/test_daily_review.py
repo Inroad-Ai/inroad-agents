@@ -9,6 +9,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from app.memory import repository as memory_repository
 from app.reviews import service
 from app.runs import repository as runs_repository
@@ -35,6 +37,7 @@ class _Api(FakeApi):
         self.quiet: list[dict[str, Any]] = []
         self.fresh: list[dict[str, Any]] = []
         self.saved: list[dict[str, Any]] = []
+        self.nightly = False
 
     async def fresh_contacts(self, user_id: uuid.UUID, goal_id: Any, limit: int) -> list[Any]:
         return self.fresh[:limit]
@@ -46,7 +49,12 @@ class _Api(FakeApi):
         return {"domain": domain, "name": "Acme", "facts": [], "news": [], "people": []}
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
-        return {"profile": {}, "goals": self.goals, "saved_companies": self.saved}
+        return {
+            "profile": {},
+            "goals": self.goals,
+            "saved_companies": self.saved,
+            "nightly_drafts": self.nightly,
+        }
 
     async def draft_today(self, user_id: uuid.UUID, goal_id: Any, limit: int) -> list[Any]:
         self.draft_calls.append((str(goal_id), limit))
@@ -139,7 +147,7 @@ async def test_the_route_can_start_a_review_later_to_spread_the_load(api_client)
 async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_thread(
     db_session, redis
 ):
-    from app.agents.message_writer.agent import Message
+    from app.agents.outreach_writer.agent import Written
     from app.conversations import approvals
     from app.conversations import repository as conversations_repository
 
@@ -151,7 +159,7 @@ async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_th
             "person_id": person,
             "person_name": "Eva Example",
             "person_title": "CTO",
-            "domain": "acme.example",
+            "domain": None,
             "company_name": "Acme",
             "last_subject": "Hello",
             "last_body": "Hi Eva, first note",
@@ -159,17 +167,17 @@ async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_th
             "next_sequence": 1,
         }
     ]
-    earlier: list[dict[str, Any]] = []
+    asked: list[tuple[str, str, int]] = []
 
-    async def write(**kwargs: Any) -> Message:
-        earlier.append(kwargs["earlier"])
-        return Message(subject="Re: Hello", body="Following up on my note")
+    async def write(goal_id: str, person_id: str, sequence_index: int) -> Written:
+        asked.append((goal_id, person_id, sequence_index))
+        return Written("Re: Hello", "Following up on my note", "held")
 
     notes = await service.review(
         db_session, _Arq(), api, user_id=user, capability="cap", redis=redis, write=write
     )
 
-    assert earlier == [{"subject": "Hello", "body": "Hi Eva, first note", "days_ago": 8}]
+    assert asked == [(top["id"], person, 1)]
     thread = service.review_thread_id(user, datetime.now(UTC).date())
     cards = await conversations_repository.cards_for(db_session, user_id=user, thread_id=thread)
     assert [c["event"]["type"] for c in cards] == ["block", "block", "approval.required"]
@@ -181,36 +189,35 @@ async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_th
     assert "follow-up" in " ".join(notes)
 
 
-async def test_a_founder_goal_gets_first_messages_to_approve_in_the_review_thread(
-    db_session, redis
-):
-    from app.agents.message_writer.agent import Message
+@pytest.mark.parametrize("journey", ["founder", "meet_people"])
+async def test_first_messages_to_approve_for_founder_and_meet_goals(db_session, redis, journey):
+    from app.agents.outreach_writer.agent import Written
     from app.conversations import approvals
     from app.conversations import repository as conversations_repository
 
     user, person = uuid.uuid4(), str(uuid.uuid4())
-    goal = {**_goal("Customers for WAIVS", 1), "journey": "founder"}
+    goal = {**_goal("Customers for WAIVS", 1), "journey": journey}
     api = _Api([goal])
     api.fresh = [
         {
             "person_id": person,
             "person_name": "Ana Buyer",
             "person_title": "Head of Operations",
-            "domain": "clinic.example",
+            "domain": None,
             "company_name": "Clinic",
         }
     ]
-    asked: list[Any] = []
+    asked: list[int] = []
 
-    async def write(**kwargs: Any) -> Message:
-        asked.append(kwargs["earlier"])
-        return Message(subject="WAIVS for Clinic", body="Hi Ana, ...")
+    async def write(goal_id: str, person_id: str, sequence_index: int) -> Written:
+        asked.append(sequence_index)
+        return Written("WAIVS for Clinic", "Hi Ana, ...", "held")
 
     await service.review(
         db_session, _Arq(), api, user_id=user, capability="cap", redis=redis, write=write
     )
 
-    assert asked == [None]
+    assert asked == [0]
     thread = service.review_thread_id(user, datetime.now(UTC).date())
     cards = await conversations_repository.cards_for(db_session, user_id=user, thread_id=thread)
     approval = next(c for c in cards if c["event"]["type"] == "approval.required")
@@ -218,3 +225,21 @@ async def test_a_founder_goal_gets_first_messages_to_approve_in_the_review_threa
     assert (
         taken["payload"]["sequence_index"] == 0 and taken["payload"]["person_name"] == "Ana Buyer"
     )
+
+
+async def test_nightly_drafting_takes_the_first_messages(db_session, redis):
+    user = uuid.uuid4()
+    top = _goal("Backend job", 1)
+    api = _Api([top])
+    api.nightly = True
+    api.fresh = [{"person_id": "p", "person_name": "Ana", "domain": None, "company_name": "C"}]
+    asked: list[int] = []
+
+    async def write(goal_id: str, person_id: str, sequence_index: int):
+        asked.append(sequence_index)
+
+    await service.review(
+        db_session, _Arq(), api, user_id=user, capability="cap", redis=redis, write=write
+    )
+
+    assert api.draft_calls == [] and asked == []

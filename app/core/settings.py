@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     modelscope_api_key: SecretStr = SecretStr("")
     modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    # Research sessions use paid web search; the run budget (app/executor/budget.py) bounds them.
+    research_sessions_enabled: bool = True
 
     @model_validator(mode="after")
     def _service_auth_keys_parse(self) -> Settings:

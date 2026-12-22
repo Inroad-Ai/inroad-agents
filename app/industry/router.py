@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, Field
@@ -25,7 +26,10 @@ class ExploreCreate(BaseModel):
     dependencies=[Depends(caller_for(ServiceScope.PLANS_WRITE))],
 )
 async def start(body: ExploreCreate, request: Request) -> dict[str, str]:
-    job_id = uuid.uuid4().hex
+    job_id = service.job_id_for(body.user_id, body.industry, datetime.now(UTC).date())
+    found = await service.read(request.app.state.redis, job_id=job_id, user_id=body.user_id)
+    if found is not None and found["status"] != "failed":
+        return {"job_id": job_id, "status": str(found["status"])}
     await service.queued(request.app.state.redis, job_id=job_id, user_id=body.user_id)
     await request.app.state.arq.enqueue_job(
         "industry_job",

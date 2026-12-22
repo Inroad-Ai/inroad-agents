@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.plan import PlanSpec
 from app.runs.models import Artifact, Mission, Plan
 
-LEASE = timedelta(minutes=15)
+LEASE = timedelta(minutes=25)
 
 
 async def delete_for_user(db: AsyncSession, user_id: uuid.UUID) -> int:
@@ -78,6 +78,17 @@ async def plan_for_run(db: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUI
     )
 
 
+async def latest_plan_for_goal(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
+) -> Plan | None:
+    return await db.scalar(
+        select(Plan)
+        .where(Plan.user_id == user_id, Plan.goal_id == goal_id)
+        .order_by(Plan.created_at.desc())
+        .limit(1)
+    )
+
+
 async def set_api_run(
     db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, run_id: uuid.UUID | None
 ) -> None:
@@ -114,10 +125,11 @@ async def claim_api_run(
 
 async def start_plan(
     db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, plan: PlanSpec, planner: str
-) -> None:
-    await db.execute(
+) -> bool:
+    """False when the plan was cancelled while it was being planned."""
+    result = await db.execute(
         update(Plan)
-        .where(Plan.user_id == user_id, Plan.id == plan_id)
+        .where(Plan.user_id == user_id, Plan.id == plan_id, Plan.status == "pending")
         .values(
             status="running",
             plan=plan.model_dump(),
@@ -125,6 +137,27 @@ async def start_plan(
             lease_expires_at=func.clock_timestamp() + LEASE,
         )
     )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def cancel_goal_plans(db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID) -> int:
+    """Cancels the goal's plans not yet finished. A pending one is skipped by its job; a
+    running one stops before its next round, and its end does not overwrite this."""
+    result = await db.execute(
+        update(Plan)
+        .where(
+            Plan.user_id == user_id,
+            Plan.goal_id == goal_id,
+            Plan.status.in_(("pending", "running")),
+        )
+        .values(status="cancelled", error_code="goal_changed", finished_at=func.clock_timestamp())
+    )
+    return result.rowcount or 0  # type: ignore[attr-defined]
+
+
+async def is_cancelled(db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID) -> bool:
+    status = await db.scalar(select(Plan.status).where(Plan.user_id == user_id, Plan.id == plan_id))
+    return status == "cancelled"
 
 
 async def end_plan(
@@ -132,7 +165,7 @@ async def end_plan(
 ) -> None:
     await db.execute(
         update(Plan)
-        .where(Plan.user_id == user_id, Plan.id == plan_id)
+        .where(Plan.user_id == user_id, Plan.id == plan_id, Plan.status != "cancelled")
         .values(status=status, error_code=error_code, finished_at=func.clock_timestamp())
     )
 

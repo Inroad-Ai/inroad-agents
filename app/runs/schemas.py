@@ -13,6 +13,8 @@ class PlanCreate(BaseModel):
     kind: str = Field(max_length=60)
     trigger: str = Field(default="run_started", max_length=40)
     capability: str | None = Field(default=None, max_length=100)
+    # What a person pressed or asked for this time: a suggestion's objective.
+    request: str | None = Field(default=None, min_length=8, max_length=300)
 
 
 class PlanCreated(BaseModel):

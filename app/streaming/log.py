@@ -43,7 +43,7 @@ def _decode(entries: list[tuple[Any, dict[bytes, bytes]]]) -> list[Event]:
 
 class EventLog:
     def __init__(self, redis: Redis) -> None:
-        self._redis = redis
+        self._redis = self.redis = redis
         self._append = redis.register_script(_APPEND)
 
     async def append(self, stream_key: str, event: Event) -> int:
