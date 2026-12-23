@@ -59,6 +59,11 @@ class Card(BaseModel):
 
 
 _SPACE = re.compile(r"\s+")
+# Scripts that run words together (or, in Korean, glue particles on): each character stands alone.
+_UNSPACED = re.compile(
+    "([\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff"
+    "\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff])"
+)
 
 
 def squash(text: str) -> str:
@@ -66,6 +71,8 @@ def squash(text: str) -> str:
 
 
 def quote_is_in(quote: str, text: str) -> bool:
-    """True when the quote appears in the text, ignoring case and spacing."""
-    wanted = squash(quote)
-    return len(wanted) >= 2 and wanted in squash(text)
+    """True when the quote appears in the text as whole words, ignoring case and spacing."""
+    if len(squash(quote)) < 2:
+        return False
+    wanted, said = (squash(_UNSPACED.sub(r" \1 ", s)) for s in (quote, text))
+    return re.search(rf"(?<!\w){re.escape(wanted)}(?!\w)", said) is not None

@@ -15,7 +15,6 @@ from app.agents.intake.card import (
     Basis,
     Card,
     Fact,
-    Journey,
     Path,
     Slot,
     SlotName,
@@ -39,15 +38,30 @@ MAX_QUESTION_CHARS = 140
 MAX_CHOICES = 6
 MAX_CHOICE_CHARS = 40
 _TRUSTED = {"told", "verified", "likely"}
-_FACT_SITUATION = ("Role", "Latest title", "Company")
+_FACT_TITLES = ("Role", "Latest title")
 
-# Age, health, religion, family, nationality and the like are never asked.
-_BANNED = re.compile(
-    r"\b(age|how old|birth|health|medical|disab|illness|pregnan|religio|faith|church|"
-    r"mosque|married|marital|spouse|wife|husband|partner|children|kids|family|"
-    r"nationalit|citizen|ethnic|race|racial|caste|sexual|gender|politic|salary history)\b",
-    re.IGNORECASE,
+# Words after "your health" or "have family" that make it a business, not the person.
+_BUSINESS = (
+    r"(?!(?:['’]s)?[\s-]+(?:(?:run|owned)[\s-]+)?(?:tech|care|device|start.?up|compan|business|"
+    r"office|organi[sz]ation|product|app|platform|sector|industry|research|science|book|data))"
 )
+# Age, health, religion, family, nationality and the like are never asked. Words that also name
+# an industry (health, family, children, politics, partner) count only when aimed at the person.
+_PERSONAL_TOPICS = (
+    r"age|how old|birth\w*",
+    r"(?:your|any) (?:(?:mental|physical) )?(?:health|medical)" + _BUSINESS,
+    r"(?:health|medical) (?:condition|history|issue|problem|reason|need|restriction|leave)s?",
+    r"disab\w*|illness\w*|pregnan\w*",
+    r"religio\w*|faith|church|mosque",
+    r"married|marital|spouse|wife|husband|life partner",
+    r"(?:have|your|any|support\w*|car(?:e|ing) for)(?: \w+)? (?:children|kids|family|partner)"
+    + _BUSINESS,
+    r"how many (?:children|kids)|family (?:status|situation|plans?|commitments?)",
+    r"nationalit\w*|citizen\w*|ethnic\w*|race|racial|caste|sexual\w*|gender\w*",
+    r"your politic\w*|political (?:view|opinion|belief|affiliation|leaning|part)\w*",
+    r"salary history",
+)
+_BANNED = re.compile(rf"\b(?:{'|'.join(_PERSONAL_TOPICS)})\b", re.IGNORECASE)
 
 # Used when the model's question is missing or not allowed.
 TEMPLATES: dict[str, tuple[str, list[str]]] = {
@@ -140,11 +154,12 @@ def with_facts(card: Card, facts: list[Fact]) -> Card:
     if "situation" in card.slots:
         return card
     by_label = {f.label: f for f in facts if f.basis in _TRUSTED}
-    parts = [by_label[label] for label in _FACT_SITUATION if label in by_label]
+    title = next((by_label[label] for label in _FACT_TITLES if label in by_label), None)
+    parts = [fact for fact in (title, by_label.get("Company")) if fact]
     if not parts:
         return card
-    value = " at ".join(p.value for p in parts[:2])[:MAX_VALUE]
-    basis: Basis = "verified" if all(p.basis == "verified" for p in parts[:2]) else "likely"
+    value = " at ".join(p.value for p in parts)[:MAX_VALUE]
+    basis: Basis = "verified" if all(p.basis == "verified" for p in parts) else "likely"
     slots = {**card.slots, "situation": Slot(value=value, basis=basis, quote="")}
     return card.model_copy(update={"slots": slots})
 
@@ -220,7 +235,3 @@ def ending(card: Card, *, clear: bool) -> str:
     if ready(card) and path.confidence == "high":
         return "confident"
     return "assumed"
-
-
-def journey_of(card: Card) -> Journey | None:
-    return card.path.journey if card.path else None

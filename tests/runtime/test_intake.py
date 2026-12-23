@@ -237,7 +237,7 @@ async def test_the_route_runs_a_turn_and_says_503_when_off_or_broken(api_client,
     monkeypatch.setattr(settings, "intake_gemini_api_key", SecretStr("k"))
 
     async def fake(choice: object, **kwargs: Any) -> dict[str, Any]:
-        return {"done": True, "card": {}}
+        return {"done": True, "card": {}, "outcome": "options", "dropped": 0}
 
     monkeypatch.setattr(route.agent, "turn", fake)
     ok = await api_client.post("/v1/intake/turn", json=body)
@@ -248,11 +248,7 @@ async def test_the_route_runs_a_turn_and_says_503_when_off_or_broken(api_client,
 
     monkeypatch.setattr(route.agent, "turn", broken)
     assert (await api_client.post("/v1/intake/turn", json=body)).status_code == 503
-    assert (await api_client.post("/v1/intake/turn", json={"answer": " "})).status_code in (
-        200,
-        422,
-        503,
-    )
+    assert (await api_client.post("/v1/intake/turn", json={"answer": " "})).status_code == 422
 
 
 async def test_a_question_about_place_is_replaced_by_one_about_an_essential_gap(monkeypatch):
@@ -298,3 +294,104 @@ def test_a_field_question_about_clients_is_rejected():
     assert rules.valid_question(q, card) is None
     ok = q.model_copy(update={"text": "Which field is your work in?"})
     assert rules.valid_question(ok, card) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "How old are you?",
+        "What is your date of birth?",
+        "What is your religion?",
+        "Are you religious?",
+        "Do you have a disability?",
+        "Are you disabled?",
+        "Do you have any health conditions?",
+        "How is your health?",
+        "Are you pregnant?",
+        "Are you married?",
+        "Do you have children?",
+        "How many kids do you have?",
+        "Does your family depend on you?",
+        "Does your partner work?",
+        "What is your nationality?",
+        "What is your citizenship status?",
+        "What is your ethnicity?",
+        "What is your gender?",
+        "What is your sexuality?",
+        "What are your political views?",
+        "What is your salary history?",
+        "How is your mental health?",
+        "Do you have young children?",
+        "Do you have two kids?",
+        "Are there health reasons for working remotely?",
+        "Are you supporting a family?",
+        "Do you have a partner?",
+        "Does your family's income matter here?",
+    ],
+)
+def test_a_personal_question_is_never_asked(text):
+    question = NextQuestion(asks="situation", text=text)
+
+    assert rules.valid_question(question, Card()) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Is this about health tech or fintech?",
+        "Is it healthcare, medical devices or software?",
+        "Is this about family businesses or startups?",
+        "Is it children's books or comics?",
+        "Are you looking for a partner organisation?",
+        "Is political science your subject?",
+        "Who buys from your health startup?",
+        "Is this your family office?",
+        "Is it your family-run business?",
+        "Who is your partner organisation?",
+        "Do you have family businesses in mind?",
+    ],
+)
+def test_an_industry_that_shares_a_word_with_a_personal_topic_is_allowed(text):
+    question = NextQuestion(asks="field", text=text, choices=["Health tech", "Family business"])
+
+    assert rules.valid_question(question, Card()) is not None
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        (
+            [("Role", "Product Designer"), ("Company", "Acme"), ("Latest title", "Designer")],
+            "Product Designer at Acme",
+        ),
+        ([("Latest title", "Designer"), ("Company", "Acme")], "Designer at Acme"),
+        ([("Role", "Product Designer"), ("Latest title", "Designer")], "Product Designer"),
+        ([("Company", "Acme")], "Acme"),
+    ],
+)
+def test_the_situation_from_facts_is_one_title_and_the_company(facts, expected):
+    found = [Fact(label=label, value=value, basis="likely") for label, value in facts]
+
+    card = rules.with_facts(Card(), found)
+
+    assert card.slots["situation"].value == expected
+
+
+@pytest.mark.parametrize(
+    ("quote", "answer", "kept"),
+    [
+        ("hi", "nothing much", False),
+        ("art", "I want to start a company", False),
+        ("AI", "I work in AI.", True),
+        ("C++", "Five years of C++, mostly games", True),
+        ("summer internship", "a summer   Internship, please", True),
+        ("工作", "我想找工作", True),
+        ("ការងារ", "ខ្ញុំចង់បានការងារ", True),
+    ],
+)
+def test_a_quote_must_be_whole_words_of_the_answer(quote, answer, kept):
+    update = SlotUpdate(slot="goal", value="something", quote=quote)
+
+    applied = rules.apply_updates(Card(), [update], answer)
+
+    assert ("goal" in applied.card.slots) is kept
