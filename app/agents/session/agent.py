@@ -105,10 +105,39 @@ def ground(findings: list[dict[str, Any]], pages: dict[str, str]) -> list[Findin
         quote = _squash(finding.quote)
         if text is None or quote not in _squash(text):
             continue
-        if finding.kind == "person" and _squash(finding.name) not in quote:
+        if finding.kind == "person" and not _has_words(quote, finding.name):
             continue
         kept.append(finding)
     return kept
+
+
+def _has_words(text: str, phrase: str | None) -> bool:
+    """`phrase` as whole words in already squashed `text`: "Sam" is not in "Samsung"."""
+    words = _squash(phrase or "")
+    return bool(words) and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text) is not None
+
+
+def _tied_to_page(finding: Finding, quote: str, page: str) -> bool:
+    """A person is vouched for only when their org, its domain or their title is on the
+    page, not just their name: a name alone matches namesakes."""
+    return any(
+        _has_words(text, claim)
+        for claim in (finding.org, finding.org_domain, finding.title)
+        for text in (quote, page)
+    )
+
+
+def vet(kept: list[Finding], pages: dict[str, str]) -> list[Finding]:
+    """What may be saved: a company only on its own site (as for the shared pool), a person
+    only when something beyond their name is on the page they were found on."""
+    out: list[Finding] = []
+    for f in kept:
+        if f.kind == "company" and (not f.domain or _host(f.url) != f.domain.lower()):
+            continue
+        if f.kind == "person" and not _tied_to_page(f, _squash(f.quote), _squash(pages[f.url])):
+            continue
+        out.append(f)
+    return out
 
 
 async def _model(ctx: MissionContext) -> BaseChatModel:
@@ -291,7 +320,7 @@ async def _save(ctx: MissionContext, kept: list[Finding]) -> dict[str, int]:
             "industry": f.industry if f.kind == "company" else None,
         }
         for f in kept
-        if f.kind == "fact" or (f.kind == "company" and _host(f.url) == (f.domain or "").lower())
+        if f.kind != "person"
     ]
     if pool:
         await ctx.sourcing.save_findings(pool)
@@ -331,14 +360,19 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
         profile=json.dumps({k: ctx.profile[k] for k in PROFILE_FIELDS if k in ctx.profile})[:1500],
     )
     await _loop(await _model(ctx), session, prompt.text, brief.objective)
-    kept = ground(session.reported or [], session.pages)
+    reported = session.reported or []
+    kept = vet(ground(reported, session.pages), session.pages)
+    dropped = len(reported) - len(kept)
     saved = await _save(ctx, kept) if kept else {"companies": 0, "people": 0}
     facts = sum(1 for f in kept if f.kind == "fact")
     return MissionResult(
         items=[f.model_dump(exclude_none=True) for f in kept],
-        summary=f"{len(kept)} grounded finding{'' if len(kept) == 1 else 's'}",
+        summary=(
+            f"{len(kept)} grounded finding{'' if len(kept) == 1 else 's'}"
+            + (f", {dropped} dropped as unverified" if dropped else "")
+        ),
         sources=len(session.pages),
-        extra={**saved, "facts": facts, "objective": brief.objective},
+        extra={**saved, "facts": facts, "dropped": dropped, "objective": brief.objective},
     )
 
 
