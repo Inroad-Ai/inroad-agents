@@ -10,6 +10,8 @@ from langchain_core.exceptions import (
     ModelRateLimitError,
 )
 
+from app.core.logging import exception_fields
+
 
 def _status(exc: BaseException) -> int | None:
     status = getattr(exc, "status_code", None) or getattr(
@@ -26,3 +28,9 @@ def key_rejected(exc: BaseException) -> bool:
     return isinstance(exc, ModelAuthenticationError | ModelPermissionDeniedError) or _status(
         exc
     ) in (401, 403)
+
+
+def failure_fields(exc: BaseException) -> dict[str, object]:
+    """Log fields for a failed model call: the class and place, and whether it was a
+    rate limit. Never the message, which can echo the prompt."""
+    return {**exception_fields(exc), "rate_limited": rate_limited(exc)}

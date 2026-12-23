@@ -12,8 +12,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.catalog.plan import MissionSpec, PlanSpec
-from app.core.logging import exception_fields
 from app.executor.budget import MAX_PARALLEL_SESSIONS
+from app.llm.errors import failure_fields
 from app.llm.factory import structured
 from app.llm.registry import KeyResolver, resolve
 from app.llm.roles import AgentRole
@@ -114,7 +114,7 @@ async def propose(
         answer = await structured(choice, ObjectiveList).ainvoke(prompt.text)
         return _clean(ObjectiveList.model_validate(answer).objectives, tried)
     except Exception as exc:  # noqa: BLE001 - no model, no sessions; the playbook still runs
-        logger.warning("sessions.propose_failed", extra={"extra_fields": exception_fields(exc)})
+        logger.warning("sessions.propose_failed", extra={"extra_fields": failure_fields(exc)})
         return []
 
 
@@ -143,5 +143,5 @@ async def suggest(
             if " ".join(s.objective.lower().split()) not in tried_keys
         ][:4]
     except Exception as exc:  # noqa: BLE001 - suggestions are a bonus
-        logger.warning("sessions.suggest_failed", extra={"extra_fields": exception_fields(exc)})
+        logger.warning("sessions.suggest_failed", extra={"extra_fields": failure_fields(exc)})
         return []

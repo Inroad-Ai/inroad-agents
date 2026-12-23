@@ -11,8 +11,8 @@ from typing import Any
 
 from app.catalog.plan import InvalidPlan, PlanSpec, validate_plan
 from app.catalog.registry import describe
-from app.core.logging import exception_fields
 from app.journeys.playbooks import HANDED_OFF, default_plan
+from app.llm.errors import failure_fields
 from app.llm.factory import structured
 from app.llm.registry import KeyResolver, resolve
 from app.llm.roles import AgentRole
@@ -59,5 +59,5 @@ async def make_plan(
         )
         return plan, f"{choice.provider}:{choice.model}"
     except (InvalidPlan, Exception) as exc:  # noqa: BLE001 - every failure means the playbook runs
-        logger.warning("planner.fallback", extra={"extra_fields": exception_fields(exc)})
+        logger.warning("planner.fallback", extra={"extra_fields": failure_fields(exc)})
         return validate_plan(fallback), "playbook"
