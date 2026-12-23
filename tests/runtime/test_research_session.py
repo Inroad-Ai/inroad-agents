@@ -197,7 +197,57 @@ async def test_only_a_company_on_its_own_pages_joins_the_pool(model):
     result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
 
     # A page on one site cannot vouch for another site's company.
-    assert web.pooled == [] and len(result.items) == 1
+    assert web.pooled == [] and api.saved == [] and result.items == []
+    assert result.extra["dropped"] == 1 and "1 dropped" in result.summary
+
+
+async def test_a_spoofed_company_domain_is_not_saved_to_the_goal(model):
+    ctx, web, api = _ctx("founder")
+    spoof = {**GOOD_COMPANY, "name": "Rival", "domain": "rival.example"}
+    model(_script([GOOD_COMPANY, spoof]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
+
+    assert [m["domain"] for m in api.saved] == ["voltgrid.example"]
+    assert [i["name"] for i in result.items] == ["Volt Grid"]
+    assert result.extra["dropped"] == 1
+
+
+async def test_a_person_needs_more_than_their_name_in_the_quote(model):
+    ctx, web, api = _ctx("meet_people")
+    # The quote names them, but nothing on the page ties them to the org or the title.
+    name_only = {
+        **GOOD_PERSON,
+        "name": "Ana Climate",
+        "org": "Elsewhere Inc",
+        "title": "Chief Wizard",
+        "quote": "Ana Climate founded",
+    }
+    model(_script([GOOD_PERSON, name_only]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    assert [p["org"] for p in api.people] == ["Volt Grid"]
+    assert result.extra["dropped"] == 1 and "1 dropped" in result.summary
+
+
+async def test_a_person_is_grounded_by_a_title_on_the_page(model):
+    ctx, web, api = _ctx("meet_people")
+    titled = {**GOOD_PERSON, "org": "Elsewhere Inc", "title": "hiring engineers"}
+    model(_script([titled]))
+
+    await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    assert len(api.people) == 1
+
+
+def test_a_name_matches_whole_words_only():
+    pages = {"https://x.example/a": "Samsung hired Pat Lee as Founder at Acme. Sam Roe too."}
+    quote = "Samsung hired Pat Lee as Founder at Acme"
+    base = {"kind": "person", "quote": quote, "url": "https://x.example/a", "org": "Acme"}
+
+    assert session.ground([{**base, "name": "Sam"}], pages) == []
+    assert [f.name for f in session.ground([{**base, "name": "Pat Lee"}], pages)] == ["Pat Lee"]
 
 
 async def test_the_session_is_told_only_what_it_needs_of_the_profile(model, monkeypatch):
