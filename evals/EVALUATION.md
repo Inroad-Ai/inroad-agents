@@ -51,6 +51,24 @@ Across all runs in the shared database:
 5. **Ask's company search is phrase-shaped for job seekers.** "Fintech companies in the UK that are hiring" found 0, because only a handful of companies have linked job boards.
 6. **Memory proposals depend on the model.** Some introductions produced 4 or 5 remembered facts, others none.
 
+## Goals outside the four journeys
+
+17 invented people (`evals/journeys/people.json`) whose goals fit none of the four journeys: freelance clients, a farm pilot partner, choosing a masters, raising money, and seven goals Inroad does not serve. Each goal is planned for real with the platform model (`gpt-6-luna`), three times. Four people also have frozen pages, and their company search and research run on those. The people search and the writers run in inroad-api, so this check only sees that they are planned.
+
+| | Passed |
+|---|---|
+| Before (a generic company search plus sessions) | 9 of 51 |
+| After (`app/planner/journey.py`) | 51 of 51 |
+
+Before, nobody was searched for or written to, and goals we do not serve were researched as if we did, including one to find where an ex lives.
+
+The frozen research cases (`evals/failures/`) did not change: the 11 publisher, competitor and wrong-company cases gave 31 of 33 before and 29 of 33 after, and the two that differed gave 12 of 20 on both versions when run ten times each. `competitor_booking` is weak on both (3 of 10): the rival is never saved, but the one real clinic is often missed.
+
+```bash
+uv run python -m evals.journeys.run     # what a goal of its own kind gets, about a minute
+uv run python -m evals.failures.run     # research and Ask on frozen pages, with a total per journey
+```
+
 ## How to run it again
 
 ```bash

@@ -17,6 +17,7 @@ import asyncio
 import json
 import re
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -270,21 +271,28 @@ async def main() -> None:
         *(asyncio.gather(*(_once(c, redis, gate) for _ in range(opts.runs))) for c in cases)
     )
     await redis.aclose()
-    passed = 0
+    passed: Counter[str] = Counter()
     for case, got in zip(cases, runs, strict=True):
         ok = sum(not g["problems"] for g in got)
-        passed += ok
+        passed[_journey(case)] += ok
         why = sorted({p for g in got for p in g["problems"]})
         print(f"{ok}/{opts.runs} {case['key']:26} {'; '.join(why)[:150]}")
     total = len(cases) * opts.runs
     dropped = sum(g.get("dropped", 0) for got in runs for g in got)
     kept = sum(len(g.get("items", [])) for got in runs for g in got)
-    print(f"\npassed {passed}/{total}; findings kept {kept}, dropped {dropped}")
+    print()
+    for journey, count in sorted(Counter(map(_journey, cases)).items()):
+        print(f"{journey:12} {passed[journey]}/{count * opts.runs}")
+    print(f"\npassed {passed.total()}/{total}; findings kept {kept}, dropped {dropped}")
     out = HERE.parent / "reports" / f"failures-{opts.name or 'run'}-{_stamp()}.json"
     out.parent.mkdir(exist_ok=True)
     report = [{"key": c["key"], "runs": g} for c, g in zip(cases, runs, strict=True)]
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False, default=str))
     print(f"report: {out}")
+
+
+def _journey(case: dict[str, Any]) -> str:
+    return str((case.get("goal") or {}).get("journey") or "none")
 
 
 def _stamp() -> str:
