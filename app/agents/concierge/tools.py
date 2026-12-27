@@ -61,6 +61,8 @@ _WORK = {
     + _SENDING,
     "meet_people": "Find people who fit and draft messages to the best of them." + _SENDING,
     "explore": "Map the industry: companies, roles and funding.",
+    "general": "Work out what this goal needs, look for the companies, people and facts for "
+    "it, and draft messages where writing to someone helps. Every message waits for you.",
 }
 
 
