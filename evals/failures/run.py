@@ -58,7 +58,12 @@ class FrozenSourcing:
 
     async def web_search(self, query: str, max_results: int = 8) -> dict[str, Any]:
         self.searches.append(query)
-        shown = [p for p in self.pages.values() if not p.get("hidden")]
+        # A company's own site comes up only when the search names the company.
+        shown = [
+            p
+            for p in self.pages.values()
+            if not p.get("hidden") or p["title"].split(" | ")[0].lower() in query.lower()
+        ]
         shown.sort(key=lambda p: -len(_words(query) & _words(p["title"] + p["text"])))
         results = [
             {"url": p["url"], "title": p["title"], "description": " ".join(p["text"].split())[:160]}
