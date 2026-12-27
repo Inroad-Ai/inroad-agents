@@ -53,6 +53,7 @@ class FrozenSourcing:
     def __init__(self, case: dict[str, Any]) -> None:
         self.pages = {p["url"]: p for p in case.get("pages", [])}
         self.companies = case.get("companies", [])
+        self.jobs = case.get("jobs", [])
         self.searches: list[str] = []
         self.reads: list[str] = []
 
@@ -82,12 +83,29 @@ class FrozenSourcing:
     async def save_findings(self, findings: list[dict[str, Any]]) -> dict[str, Any]:
         return {"accepted": len(findings), "rejected": 0}
 
-    async def search_companies(self, q: str = "", **_: Any) -> list[dict[str, Any]]:
+    async def search_companies(
+        self, q: str = "", country: str | None = None, hiring: bool = False, **_: Any
+    ) -> list[dict[str, Any]]:
         wanted = _words(q)
-        return [c for c in self.companies if wanted & _words(f"{c['name']} {c['industry']}")]
+        return [
+            c
+            for c in self.companies
+            if wanted & _words(f"{c['name']} {c['industry']}")
+            and country in (None, c["country"])
+            and (c["open_jobs"] or not hiring)
+        ]
 
-    async def search_jobs(self, **_: Any) -> list[dict[str, Any]]:
-        return []
+    async def search_jobs(
+        self, q: str = "", country: str | None = None, remote: bool = False, **_: Any
+    ) -> list[dict[str, Any]]:
+        wanted = _words(q)
+        return [
+            j
+            for j in self.jobs
+            if wanted & _words(j["title"])
+            and country in (None, j["country"])
+            and (j["workplace_type"] == "remote" or not remote)
+        ]
 
     async def company(self, domain: str) -> dict[str, Any] | None:
         return next((c for c in self.companies if c["domain"] == domain), None)

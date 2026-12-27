@@ -86,6 +86,28 @@ async def test_a_lookup_that_found_something_does_not(tools_for, name, args):
     assert "web_search" not in await tools_for(_Sourcing([held]))[name].ainvoke(args)
 
 
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("search_companies", {"query": "clinic", "country": "PK"}),
+        ("search_jobs", {"role": "backend", "country": "PK"}),
+    ],
+)
+async def test_results_from_another_country_are_not_what_was_asked_for(tools_for, name, args):
+    """Dropping a filter finds something, but not the thing they asked about."""
+
+    class OnlyElsewhere(_Sourcing):
+        async def search_jobs(self, country: str | None = None, **_: Any) -> list[dict[str, Any]]:
+            return [] if country else self.held
+
+        search_companies = search_jobs
+
+    held = {**ELSEWHERE, "locations": ["Remote, Worldwide"], "name": "Abroad"}
+    out = json.loads(await tools_for(OnlyElsewhere([held]))[name].ainvoke(args))
+
+    assert out["widened"] == ["country"] and "web_search" in out["next"]
+
+
 @pytest.mark.parametrize("web_down", [False, True])
 async def test_once_the_web_was_tried_an_empty_lookup_is_the_answer(tools_for, web_down):
     tools = tools_for(_Sourcing([], web_down))

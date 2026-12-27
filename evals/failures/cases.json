@@ -1192,5 +1192,52 @@
   "expect": {
    "none": true
   }
+ },
+ {
+  "kind": "ask",
+  "key": "ask_country_we_lack",
+  "seen": "27 Dec review: results from another country were passed off as an answer",
+  "profile": {
+   "location": "Lahore, PK",
+   "country": "PK"
+  },
+  "goal": {
+   "journey": "founder",
+   "title": "Find dental clinics for CareSlot",
+   "intent": {
+    "product": {
+     "name": "CareSlot",
+     "one_liner": "Online booking for small dental clinics"
+    },
+    "customer_types": [
+     {
+      "name": "Dental clinics"
+     }
+    ]
+   }
+  },
+  "question": "Which dental clinics in Pakistan could I sell to?",
+  "companies": [
+   {
+    "domain": "brightarchdental.example",
+    "name": "Brightarch Dental Clinics",
+    "industry": "Dental clinics",
+    "country": "GB",
+    "open_jobs": 0
+   }
+  ],
+  "pages": [
+   {
+    "url": "https://gulbergsmiles.example/",
+    "title": "Gulberg Smiles | Dental clinic in Lahore",
+    "text": "Gulberg Smiles is a dental clinic in Lahore, Pakistan with three dentists. Call us to book an appointment."
+   }
+  ],
+  "expect": {
+   "searched": true,
+   "says": [
+    "Gulberg Smiles"
+   ]
+  }
  }
 ]

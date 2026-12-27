@@ -132,6 +132,11 @@ CHECK_WEB = (
     "Our own data holds nothing for this, which does not mean there is none. Call web_search "
     "now, without asking first, and read what fits before you answer."
 )
+CHECK_WEB_WIDENED = (
+    "Our own data holds nothing with the filters in `widened`, so these are not what they asked "
+    "for. Call web_search now for exactly what they asked, without asking first, and offer these "
+    "only as extras."
+)
 _EMPTY = {"hiring": False, "remote": False, "country": None}
 
 
@@ -287,9 +292,15 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             progress.done(f"Found {len(found)} companies", sources=len(found))
             trusted.update(str(c["domain"]).lower() for c in found if c.get("domain"))
         if not found:
-            return _clip({"companies": [], "widened": widened, **web_next()})
+            return _clip({"companies": [], **web_next()})
         await d.emitter.emit(BlockEvent(block={"kind": "items", "items": _company_items(found)}))
-        return _clip({"companies": found, "widened": widened})
+        return _clip(
+            {
+                "widened": widened,
+                **(web_next(widened) if widened else {}),
+                "companies": found,
+            }
+        )
 
     # Per turn: a few searches, and only the exact addresses they returned may be read.
     web = {
@@ -302,9 +313,12 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
     # Domains that came from the person's own data: safe to research even after outside text.
     trusted: set[str] = set(d.pack.saved_domains)
 
-    def web_next() -> dict[str, str]:
-        """What to do about an empty lookup, until the web was tried in this turn."""
-        return {"next": CHECK_WEB} if web["searches"] == WEB_SEARCHES_PER_TURN else {}
+    def web_next(widened: list[str] | None = None) -> dict[str, str]:
+        """What to do about a lookup that found nothing they asked for, until the web was
+        tried in this turn."""
+        if web["searches"] < WEB_SEARCHES_PER_TURN:
+            return {}
+        return {"next": CHECK_WEB_WIDENED if widened else CHECK_WEB}
 
     def untrusted(domain: str) -> bool:
         return bool(web["tainted"]) and domain.lower().strip() not in trusted
@@ -412,8 +426,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 "work preferences or experience level rule them out. Do not suggest those. If "
                 "nothing is listed, say that nothing open to them was found in our job list."
             )
-        if not found:
-            result |= web_next()
+        if not found or widened:
+            result |= web_next(widened if found else None)
         return _clip({**result, "jobs": found})
 
     async def get_company(domain: str) -> str:
