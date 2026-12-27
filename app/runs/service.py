@@ -448,7 +448,7 @@ async def execute(
             if made.plan is None:
                 raise NotServed(made.limit or LIMITS["harm"])
             plan, planner, goal = made.plan, made.planner, made.goal
-            tried += made.objectives
+            tried += made.tried
         else:
             plan, planner = await make_plan(
                 user_id,

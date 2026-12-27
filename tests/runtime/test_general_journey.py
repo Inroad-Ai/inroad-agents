@@ -139,6 +139,16 @@ async def test_what_was_tried_is_not_repeated_and_a_request_comes_first(answers)
     assert "Look at magazine publishers in Leeds" in prompts[0]
 
 
+async def test_company_kinds_searched_are_remembered_so_the_next_run_looks_elsewhere(answers):
+    prompts = answers(BRIEF)
+
+    first = await _plan()
+    await _plan(tried=first.tried)
+
+    assert first.tried == [*first.objectives, 'Company search: "book publishers"']
+    assert '- Company search: "book publishers"' in prompts[1]
+
+
 async def test_wrong_shapes_from_the_model_are_cleaned_not_fatal(answers):
     answers(
         {

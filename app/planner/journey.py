@@ -103,6 +103,13 @@ class JourneyPlan:
     limit: Limit | None = None
     need: str = "find"
 
+    @property
+    def tried(self) -> list[str]:
+        """What this run looks for, remembered so the next one looks elsewhere."""
+        missions = self.plan.missions if self.plan else []
+        terms = [str(m.brief["query"]) for m in missions if m.agent == "company_scout"]
+        return [*self.objectives, *(f'Company search: "{t}"' for t in terms)]
+
 
 async def plan_journey(
     user_id: uuid.UUID,
