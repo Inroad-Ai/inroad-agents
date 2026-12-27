@@ -21,6 +21,7 @@ from app.core.logging import RequestLoggingMiddleware, configure_logging, except
 from app.core.security.service_auth import install_service_auth
 from app.core.security.service_auth_keys import build_binding
 from app.core.settings import settings
+from app.files.router import router as files_router
 from app.founder_brief.router import router as founder_brief_router
 from app.health.router import router as health_router
 from app.industry.router import router as industry_router
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(reviews_router)
     app.include_router(projects_router)
     app.include_router(conversations_router)
+    app.include_router(files_router)
     app.include_router(tailor_router)
     app.include_router(outreach_router)
     app.include_router(founder_brief_router)

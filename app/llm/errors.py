@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from langchain_core.exceptions import (
     ModelAuthenticationError,
+    ModelInvalidRequestError,
     ModelPermissionDeniedError,
     ModelRateLimitError,
 )
@@ -28,6 +29,11 @@ def key_rejected(exc: BaseException) -> bool:
     return isinstance(exc, ModelAuthenticationError | ModelPermissionDeniedError) or _status(
         exc
     ) in (401, 403)
+
+
+def request_refused(exc: BaseException) -> bool:
+    """The provider would not take what was sent, such as a picture for a text-only model."""
+    return isinstance(exc, ModelInvalidRequestError) or _status(exc) in (400, 415, 422)
 
 
 def failure_fields(exc: BaseException) -> dict[str, object]:
