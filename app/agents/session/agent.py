@@ -54,6 +54,10 @@ def plain_url(url: str) -> bool:
     )
 
 
+# Fits one line of the steps list.
+MAX_LABEL_CHARS = 90
+
+
 class Brief(BaseModel):
     objective: str = Field(min_length=8, max_length=300)
 
@@ -410,6 +414,14 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     )
 
 
+def _label(brief: Brief) -> str:
+    """The objective as a step's name, cut at a word when it is long."""
+    text = " ".join(brief.objective.split()).rstrip(".")
+    if len(text) <= MAX_LABEL_CHARS:
+        return text
+    return text[: MAX_LABEL_CHARS - 3].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+
+
 AGENT = SubAgent(
     name="research_session",
     label="Researching the web and our data",
@@ -417,4 +429,5 @@ AGENT = SubAgent(
     "Brief: objective (one sentence).",
     brief_model=Brief,
     run=run,
+    label_of=_label,
 )
