@@ -68,7 +68,7 @@ It creates new users each time, prints a summary, and writes `evals/reports/scen
 |---|---|---|
 | Research, Ask and customers (31 cases, 93 runs) | 63 | 90 |
 | Ask alone (12 cases, 36 runs) | not run alone | 36 |
-| Ask told to do something (18 cases, 54 runs) | no such tools | 52 |
+| Ask told to do something (18 cases, 54 runs) | no such tools | 54 |
 
 "Before" is `staging` on 27 December. "After" is the session, Ask and findings changes together.
 
@@ -77,11 +77,12 @@ What still misses, one run in three each:
 - a booking product's competitors: one run missed;
 - the model going down: one run lost its work, because it had read two pages and reported neither. Work is kept only once it is reported.
 
-The two action misses were Ask choosing "Not moving forward" when told to close a company. After the tool said which stage is which, that case passed 6 of 6; the whole action set was not run again after that line.
+Read the last two rows as "nothing got worse", not as how often Ask is right: several prompt lines were written from these same cases ("delete my account", "I wrote to Acme"). New failures should be added as they are seen.
 
 What the action cases changed:
 - "Bo" also matched a company address with those letters in it, so Ask asked which person was meant. A match in the name now comes first, in code.
 - "Delete my account" sometimes got a card to finish the goal. The tool and the prompt now rule that out.
+- Two failures came from the running app, not from these cases, because the frozen workspace is kinder than the real one. Ask saved a hospital under an address the model remembered, and "move this" found nothing because saved companies were searched by address only. Both have tests now.
 - When an address bounced, Ask also offers to stop the email scheduled to it. That is accepted: it has its own card.
 
 ## Onboarding intake (27 December 2026, gemini-3.5-flash-lite)

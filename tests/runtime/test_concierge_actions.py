@@ -397,3 +397,11 @@ async def test_a_search_that_matches_nothing_shows_the_whole_goal(ask):
 
     assert [c["name"] for c in out["companies"]] == ["Acme", "Beta"]
     assert "Nothing is named" in out["search_note"] and "ask_first" not in out
+
+
+async def test_a_card_for_one_company_says_its_address_not_its_name_twice(ask):
+    a = ask()
+    await a.call("propose_company_changes", company_ids=[ACME], stage="closed")
+
+    card = (await a.cards())[0]
+    assert (card["title"], card["detail"]) == ("Move Acme to Closed", "acme.example")

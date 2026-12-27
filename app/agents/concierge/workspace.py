@@ -77,6 +77,12 @@ def _names(rows: list[dict[str, Any]]) -> str:
     return ", ".join(str(r["name"]) for r in rows)
 
 
+def _which(rows: list[dict[str, Any]]) -> str:
+    """Under a title that already names the only one: its address or employer."""
+    one = rows[0] if len(rows) == 1 else {}
+    return str(one.get("domain") or one.get("org") or _names(rows))
+
+
 def _who(rows: list[dict[str, Any]], many: str) -> str:
     return str(rows[0]["name"]) if len(rows) == 1 else f"{len(rows)} {many}"
 
@@ -246,7 +252,7 @@ def workspace_tools(
             actions.append(change)
         if not actions:
             return "Say what changes: a stage, a rating, a note or Today."
-        detail = "; ".join(lines[1:] + [_names(rows)])
+        detail = "; ".join(lines[1:] + [_which(rows)])
         return await propose(gid, actions, lines[0], detail, f"Done for {_names(rows)}.")
 
     async def propose_people_changes(
@@ -292,7 +298,7 @@ def workspace_tools(
             lines.append(f"Set {who} to not now{until}" if not_now else f"Undo not now for {who}")
         if not actions:
             return "Say what changes: a stage, an outcome or not now."
-        detail = "; ".join(lines[1:] + [_names(rows)])
+        detail = "; ".join(lines[1:] + [_which(rows)])
         return await propose(gid, actions, lines[0], detail, f"Done for {_names(rows)}.")
 
     async def propose_leave_out_customers(
