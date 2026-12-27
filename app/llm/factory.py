@@ -10,8 +10,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import Runnable
 from pydantic import BaseModel
 
-from app.core.settings import settings
-from app.llm.registry import ModelChoice
+from app.core.settings import OPENAI_MODELS, settings
+from app.llm.registry import LLMNotConfigured, ModelChoice
 
 _PROVIDERS = {
     "openai": "openai",
@@ -32,6 +32,11 @@ def build_chat_model(choice: ModelChoice) -> BaseChatModel:
         "timeout": settings.llm_timeout_seconds,
         "max_retries": MAX_RETRIES,
     }
+    if choice.provider == "openai":
+        if choice.model not in OPENAI_MODELS:
+            raise LLMNotConfigured(f"OpenAI model {choice.model!r} is not supported")
+        # Reasoning is on by default; tool calls in Chat Completions need it off.
+        kwargs["reasoning_effort"] = "none"
     if choice.provider == "modelscope":
         kwargs["base_url"] = settings.modelscope_base_url
     return init_chat_model(choice.model, **kwargs)
