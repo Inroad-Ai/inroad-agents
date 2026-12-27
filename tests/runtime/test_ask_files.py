@@ -126,14 +126,14 @@ async def test_a_long_file_is_read_in_parts_or_where_a_word_is(ask):
 
 async def test_a_sheet_is_read_as_rows_and_worked_out_in_code(ask):
     tools = await ask(SALES)
-    assert (
-        "Jan 2026 | 1,200" in json.loads(await tools["read_file"].ainvoke({"file": "f1"}))["text"]
-    )
+    whole = json.loads(await tools["read_file"].ainvoke({"file": "f1"}))
+    # Parts are ours, so a file read in one go has none to mention.
+    assert "Jan 2026 | 1,200" in whole["text"] and "part" not in whole
     done = json.loads(
         await tools["work_out"].ainvoke({"file": "f1", "request": {"values": ["Amount"]}})
     )
     assert done["rows"] == [["All rows", 2000]]
-    assert "first 2 rows" in done["note"]
+    assert "first 2 rows" in done["tell_them"]
     wrong = await tools["work_out"].ainvoke({"file": "f1", "request": {"values": ["Profit"]}})
     assert "Month, Amount" in wrong
 
@@ -208,3 +208,12 @@ def test_the_prompt_lists_the_files_and_marks_the_new_ones():
     assert '"id": "f1", "name": "lease.pdf"' in prompt
     assert prompt.count('"attached": "to this message"') == 1
     assert "Files in this chat:\nnone" in service._system_prompt(pack, [])
+
+
+async def test_the_sheet_is_named_only_when_the_file_has_several(ask):
+    two = {**SALES, "sheets": [*SALES["sheets"], {**SALES["sheets"][0], "name": "2025"}]}
+    tools = await ask(two)
+    call = {"file": "f1", "sheet": "2025", "request": {"how": "count"}}
+    assert json.loads(await tools["work_out"].ainvoke(call))["source"] == "sales.csv, 2025"
+    missing = await tools["work_out"].ainvoke({**call, "sheet": "2024"})
+    assert "Sales, 2025" in missing

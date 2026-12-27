@@ -84,6 +84,24 @@ def _named(source: str) -> str:
     return source.strip()
 
 
+def _from_the_sheet(d: TurnDeps, source: str, asked: set[str]) -> None:
+    """Figures of an attached sheet come from the sheet, not from the model's typing. Said
+    once: what one request cannot express, such as two sheets together, goes through."""
+    name = next(
+        (f["name"] for f in d.files if f["kind"] == "sheet" and _same(f["name"], source)), None
+    )
+    if name and name not in asked:
+        asked.add(name)
+        raise NotDrawn(
+            f"Take the figures from {name} with `sheet`, giving the request you gave work_out, "
+            "instead of typing them. Only if one request cannot give them, call again as it was."
+        )
+
+
+def _same(name: str, source: str) -> bool:
+    return name.casefold() in source.casefold()
+
+
 def _slices(values: list[float | None]) -> None:
     if any(v is None or v < 0 for v in values) or not any(values):
         raise NotDrawn("A pie needs parts of one whole, none of them empty or negative. Use bar.")
@@ -103,6 +121,8 @@ def _tree(boxes: list[Box], arrows: list[Arrow]) -> None:
 
 
 def visual_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., Awaitable[str]]]:
+    asked_for_sheet: set[str] = set()
+
     async def show(name: str, label: str, block: dict[str, Any], figures: Any = None) -> str:
         async with d.emitter.tool(name, label, block["title"]) as step:
             step.done("Drawn")
@@ -133,13 +153,13 @@ def visual_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., 
         note, checked = "", True
         try:
             if sheet:
-                file, name, result = await worked_out(d, sheet.file, sheet.sheet, sheet.request)
+                _, source, result = await worked_out(d, sheet.file, sheet.sheet, sheet.request)
                 columns, rows, note = result.columns, result.rows, result.note
-                source = f"{file['name']}, {name}"
             elif not columns or not rows:
                 raise NotDrawn("A table needs columns and rows, or a sheet to take them from.")
             else:
                 source = _named(source)
+                _from_the_sheet(d, source, asked_for_sheet)
                 if len(columns) > MAX_COLUMNS or len(rows) > MAX_ROWS:
                     raise NotDrawn(f"At most {MAX_COLUMNS} columns and {MAX_ROWS} rows.")
                 if any(len(row) != len(columns) for row in rows):
@@ -176,7 +196,7 @@ def visual_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., 
         note, checked = "", True
         try:
             if sheet:
-                file, name, result = await worked_out(d, sheet.file, sheet.sheet, sheet.request)
+                _, source, result = await worked_out(d, sheet.file, sheet.sheet, sheet.request)
                 labels = [str("" if row[0] is None else row[0]) for row in result.rows]
                 series = []
                 for at, heading in enumerate(result.columns[1:], start=1):
@@ -184,7 +204,7 @@ def visual_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., 
                     if not any(v is not None for v in values):
                         raise NotDrawn(f"{heading} has no numbers to draw. Leave it out.")
                     series.append(Series(name=heading[:80], values=values))
-                source, note = f"{file['name']}, {name}", result.note
+                note = result.note
             if not labels or not series:
                 raise NotDrawn("A chart needs labels and series, or a sheet to take them from.")
             most = MAX_SLICES if chart == "pie" else MAX_POINTS
@@ -204,6 +224,7 @@ def visual_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., 
                 _slices(figures)
             if not sheet:
                 source = _named(source)
+                _from_the_sheet(d, source, asked_for_sheet)
                 _known_links(d, title, source, *labels)
                 checked = _checked(d, figures)
         except (NotDrawn, SheetProblem) as problem:

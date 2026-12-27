@@ -78,7 +78,7 @@ async def test_a_chart_of_a_sheet_is_worked_out_again_from_the_file(ask):
         "labels": ["Jan 2026", "Feb 2026"],
         "series": [{"name": "Sum of Amount", "values": [1200, 800]}],
         "unit": "",
-        "source": "sales.csv, Sales",
+        "source": "sales.csv",
         "note": "",
         "checked": True,
     }
@@ -90,7 +90,7 @@ async def test_a_table_of_a_sheet_shows_its_rows(ask):
     (block,) = await ask.blocks()
     assert block["columns"] == ["Region", "Amount"]
     assert block["rows"] == [["North", 1200], ["South", 800]]
-    assert (block["source"], block["checked"]) == ("sales.csv, Sales", True)
+    assert (block["source"], block["checked"]) == ("sales.csv", True)
 
 
 @pytest.mark.parametrize(("value", "checked"), [(1200, True), (1300, False)])
@@ -211,3 +211,18 @@ async def test_the_graph_fills_what_was_read_from_the_chat_and_its_tools(ask, lo
     # 4100 was said by the person; 777 only by the model, twice.
     assert [b["checked"] for b in await ask.blocks()] == [False, False]
     assert "4100" in " ".join(ask.deps.seen) and "777" not in " ".join(ask.deps.seen)
+
+
+async def test_figures_from_a_sheet_are_not_retyped_when_the_sheet_can_give_them(ask):
+    typed = {
+        "chart": "bar",
+        "title": "Sales",
+        "labels": ["North", "South"],
+        "series": [{"name": "Sales", "values": [1200, 2025]}],
+        "source": "Sales.csv",
+    }
+    assert "`sheet`" in await ask("show_chart", **typed)
+    assert await ask.blocks() == []
+    # Two sheets side by side is more than one request can say, so asking again is enough.
+    await ask("show_chart", **typed)
+    assert [b["kind"] for b in await ask.blocks()] == ["chart"]

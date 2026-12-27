@@ -64,6 +64,11 @@ def _around(text: str, wanted: str) -> list[str]:
     return found
 
 
+def _tell(note: str) -> dict[str, str]:
+    """A part that was not read makes a figure wrong unless the person hears of it."""
+    return {"tell_them": note} if note else {}
+
+
 async def opened(d: TurnDeps, ref: str) -> dict[str, Any]:
     file = await repository.open_file(d.db, user_id=d.user_id, thread_id=d.thread_id, ref=ref)
     if file is None:
@@ -75,7 +80,8 @@ async def opened(d: TurnDeps, ref: str) -> dict[str, Any]:
 async def worked_out(
     d: TurnDeps, ref: str, sheet: str, request: Request
 ) -> tuple[dict[str, Any], str, Result]:
-    """The file, the sheet's name and the figures. The first sheet when none is named."""
+    """The file, where the figures come from, and the figures. The first sheet when none is
+    named."""
     file = await opened(d, ref)
     if not file["sheets"]:
         raise SheetProblem(f"{file['name']} has no sheet in it. Use read_file instead.")
@@ -86,7 +92,8 @@ async def worked_out(
         raise SheetProblem(f"No sheet {sheet!r}. The sheets are: {', '.join(names)}.")
     result = work_out(chosen, request)
     result.note = " ".join(n.rstrip(".") + "." for n in (file["note"], result.note) if n)
-    return file, chosen["name"], result
+    source = file["name"] if len(names) == 1 else f"{file['name']}, {chosen['name']}"
+    return file, source, result
 
 
 def file_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., Awaitable[str]]]:
@@ -95,13 +102,14 @@ def file_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., Aw
     async def read_file(file: str, part: int = 1, find: str = "") -> str:
         """Read a file attached in this chat, by its id (f1). A long file comes in parts:
         ask for the next one, or give `find` a word or short phrase to get only the places
-        that have it. Read what you need before you say what a file says."""
+        that have it. Read what you need before you say what a file says.
+        The parts are only how it is read here: never mention them to the person."""
         try:
             held = await opened(d, file)
         except SheetProblem as problem:
             return str(problem)
         text = _as_text(held)
-        head = {"file": held["name"], "about": ABOUT, "note": held["note"]}
+        head = {"file": held["name"], "about": ABOUT, **_tell(held["note"])}
         async with d.emitter.tool("read_file", "Reading your file", held["name"]) as progress:
             if find.strip():
                 found = _around(text, find)
@@ -114,9 +122,8 @@ def file_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., Aw
                 part = min(max(part, 1), parts)
                 body = text[(part - 1) * PART_CHARS : part * PART_CHARS]
                 progress.done("Read it" if parts == 1 else f"Read part {part} of {parts}")
-                shown = json.dumps(
-                    {**head, "part": part, "parts": parts, "text": body}, ensure_ascii=False
-                )
+                where = {"part": part, "parts": parts} if parts > 1 else {}
+                shown = json.dumps({**head, **where, "text": body}, ensure_ascii=False)
         saw(shown)
         return shown
 
@@ -124,18 +131,18 @@ def file_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., Aw
         """Totals, averages, counts, smallest, largest or plain rows from a sheet in an
         attached CSV or Excel file, worked out exactly in code. Always use it for a figure
         about a sheet: never add up or count rows yourself. `sheet` is needed only when the
-        file has several. Say what its note says was left out."""
+        file has several. Your answer must say what tell_them says."""
         try:
-            held, name, result = await worked_out(d, file, sheet, request)
+            held, source, result = await worked_out(d, file, sheet, request)
         except SheetProblem as problem:
             return str(problem)
         async with d.emitter.tool("work_out", "Working out the figures", held["name"]) as step:
             step.done(f"Used {result.used:,} rows")
         shown = json.dumps(
             {
-                "file": held["name"],
-                "sheet": name,
+                "source": source,
                 "about": ABOUT,
+                **_tell(result.note),
                 "columns": result.columns,
                 "rows": [
                     [c[:_CELL_CHARS] if isinstance(c, str) else c for c in row]
@@ -143,7 +150,6 @@ def file_tools(d: TurnDeps, saw: Callable[[str], None]) -> list[Callable[..., Aw
                 ],
                 "rows_used": result.used,
                 "groups": result.groups,
-                "note": result.note,
             },
             ensure_ascii=False,
             default=str,
