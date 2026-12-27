@@ -1,12 +1,14 @@
 """One prompt file per agent in this folder. `${name}` placeholders are
-filled at load time; a line `@include <file>` inlines a shared partial (one
-level, no nesting). The version is a hash of the assembled template, logged
-with every model call so a change in behaviour can be traced to a prompt edit."""
+filled at load time, `${today}` for every prompt; a line `@include <file>`
+inlines a shared partial (one level, no nesting). The version is a hash of the
+assembled template, logged with every model call so a change in behaviour can
+be traced to a prompt edit."""
 
 from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from string import Template
 
@@ -34,4 +36,5 @@ def _assemble(path: Path) -> str:
 def load_prompt(name: str, /, *, directory: Path = PROMPTS_DIR, **values: str) -> Prompt:
     template = _assemble(directory / f"{name}.md")
     version = hashlib.sha256(template.encode()).hexdigest()[:12]
-    return Prompt(name=name, text=Template(template).substitute(values), version=version)
+    filled = {"today": date.today().isoformat()} | values
+    return Prompt(name=name, text=Template(template).substitute(filled), version=version)

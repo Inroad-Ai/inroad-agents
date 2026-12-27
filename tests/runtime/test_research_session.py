@@ -345,6 +345,30 @@ def test_a_true_quote_survives_how_the_page_text_was_split():
     assert [f.quote for f in kept] == [finding["quote"]]
 
 
+def _kept(quote: str, page: str) -> bool:
+    url = "https://c.example/a"
+    finding = {"kind": "fact", "name": "New rules", "quote": quote, "url": url}
+    return bool(session.ground([finding], {url: page}))
+
+
+def test_a_true_quote_survives_an_added_full_stop():
+    page = "The new rules keep battery materials in the economy for longer and set targets."
+    assert _kept("The new rules keep battery materials in the economy for longer.", page)
+    assert not _kept("The new rules keep battery materials in landfill for longer.", page)
+
+
+def test_a_shortened_quote_needs_every_part_close_together_and_in_order():
+    first, second = "This is a 12-month contract role", "you will lead the vision pipeline"
+    page = f"{first} in our team. As an engineer, {second}."
+    assert _kept(f"{first}\u2026 {second}", page)
+    assert _kept(f"{first} ... {second}.", page)
+    assert not _kept(f"{second} ... {first}", page)
+    assert not _kept(f"{first} ... you will not travel at all", page)
+    assert not _kept(f"{first} ... pipeline", page)
+    assert not _kept(f"{first} ... {second}", f"{first}. {'Other text. ' * 60}{second}.")
+    assert _kept(f"{first} ... {second}", f"{first}. {'Other text. ' * 60}{page}")
+
+
 async def test_a_found_company_goes_to_the_pool_with_its_industry(model):
     ctx, web, api = _ctx("founder")
     model(_script([{**GOOD_COMPANY, "industry": "Battery storage"}]))
