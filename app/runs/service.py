@@ -22,10 +22,13 @@ from app.core.security.capability import Capability
 from app.core.settings import settings
 from app.executor.budget import MAX_ROUNDS, RunBudget
 from app.executor.runner import run_plan
+from app.journeys.limits import LIMITS, Limit
 from app.memory import repository as memory_repository
 from app.planner import sessions
+from app.planner.journey import GENERAL, plan_journey
 from app.planner.planner import make_plan
 from app.runs import repository
+from app.runs.general import general_line
 from app.streaming.emitter import Emitter
 from app.streaming.events import PlanFinished, PlanReady
 from app.streaming.log import EventLog
@@ -78,6 +81,11 @@ def steps_from(events: list[Any]) -> list[dict[str, Any]]:
     for event in events:
         if event.type == "plan.ready":
             planning.update(state="done", detail=f"{len(event.missions)} steps planned")
+            continue
+        if event.type == "plan.finished":
+            if planning["state"] == "running":
+                # Ended before there was a plan: a goal we do not serve, or a failure.
+                planning["state"] = "done" if event.status == "completed" else "failed"
             continue
         if event.type == "mission.started":
             state, detail = "running", None
@@ -313,6 +321,14 @@ _CANNOT_SEARCH = {
 _OPENS_RUNS = ("job_seeker", "founder", "meet_people")
 
 
+class NotServed(Exception):
+    """A goal we refuse outright; the limit says it to the person."""
+
+    def __init__(self, limit: Limit) -> None:
+        super().__init__(limit.say)
+        self.limit = limit
+
+
 class PlanCancelled(Exception):
     """The goal changed while this plan was being planned."""
 
@@ -416,30 +432,47 @@ async def execute(
                 journey=journey,
                 trigger=trigger,
             )
-        plan, planner = await make_plan(
-            user_id,
-            goal,
-            pack.profile,
-            tools.keys,
-            request=request,
-            handed_off=api_run_id is not None,
-        )
-        budget = RunBudget()
         past, tried = await _past(db, user_id, goal_id)
-        if settings.research_sessions_enabled:
-            asked = [request[:300]] if request and len(request) >= 8 else []
-            proposed = await sessions.propose(
+        limit: Limit | None = None
+        if journey == GENERAL:
+            made = await plan_journey(
+                user_id, goal, pack.profile, tools.keys, tried=tried, past=past, request=request
+            )
+            limit = made.limit
+            if limit is not None:
+                # Only the kind of help, never the goal's words: how we see what people ask for.
+                logger.info(
+                    "journey.unserved",
+                    extra={"extra_fields": {"need": made.need, "plan_id": str(plan_id)}},
+                )
+            if made.plan is None:
+                raise NotServed(made.limit or LIMITS["harm"])
+            plan, planner, goal = made.plan, made.planner, made.goal
+            tried += made.objectives
+        else:
+            plan, planner = await make_plan(
                 user_id,
                 goal,
                 pack.profile,
                 tools.keys,
-                tried=[*tried, *asked],
-                past=past,
                 request=request,
+                handed_off=api_run_id is not None,
             )
-            chosen = (asked + proposed)[: sessions.MAX_OBJECTIVES]
-            tried += chosen
-            plan = validate_plan(sessions.with_sessions(plan, chosen), allow_handoff_only=True)
+            if settings.research_sessions_enabled:
+                asked = [request[:300]] if request and len(request) >= 8 else []
+                proposed = await sessions.propose(
+                    user_id,
+                    goal,
+                    pack.profile,
+                    tools.keys,
+                    tried=[*tried, *asked],
+                    past=past,
+                    request=request,
+                )
+                chosen = (asked + proposed)[: sessions.MAX_OBJECTIVES]
+                tried += chosen
+                plan = validate_plan(sessions.with_sessions(plan, chosen), allow_handoff_only=True)
+        budget = RunBudget()
         if not await repository.start_plan(
             db, user_id=user_id, plan_id=plan_id, plan=plan, planner=planner
         ):
@@ -472,12 +505,18 @@ async def execute(
                 keys=tools.keys,
                 past=past,
             )
-        status, error_code = outcome_of(
-            results,
-            {m.id for m in plan.missions if m.agent in SAVERS},
-            {m.id for m in plan.missions if m.agent.endswith("_scout")},
-        )
-        outcome = outcome_line(plan, results) + _session_line(plan, results)
+        if journey == GENERAL:
+            # Its parts stand alone: one that fails does not undo what the others found.
+            status, error_code = outcome_of(results, set())
+            told = general_line(plan, results, limit) + _session_line(plan, results)
+            outcome = told.strip() or "Nothing solid turned up this time. Research again later."
+        else:
+            status, error_code = outcome_of(
+                results,
+                {m.id for m in plan.missions if m.agent in SAVERS},
+                {m.id for m in plan.missions if m.agent.endswith("_scout")},
+            )
+            outcome = outcome_line(plan, results) + _session_line(plan, results)
         if budget.web_down:
             outcome += " Live web search was not available, so this run used our own data only."
         elif budget.web_failed:
@@ -504,6 +543,9 @@ async def execute(
                 "suggestions": next_steps,
             },
         )
+    except NotServed as exc:
+        status, error_code = "completed", None
+        outcome = exc.limit.say
     except PlanCancelled:
         status, error_code = "cancelled", "goal_changed"
         outcome = "The goal changed, so this run stopped and a new one started."
