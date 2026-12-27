@@ -107,6 +107,7 @@ GOOD_PERSON = {
 }
 GOOD_COMPANY = {
     "kind": "company",
+    "relation": "customer",
     "name": "Volt Grid",
     "domain": "voltgrid.example",
     "why": "Hiring engineers in Germany",
@@ -190,16 +191,13 @@ async def test_a_page_cannot_make_the_session_fetch_an_address_that_carries_data
     assert web.reads == ["https://voltgrid.example/about"]
 
 
-async def test_only_a_company_on_its_own_pages_joins_the_pool(model):
+async def test_a_wrong_domain_is_replaced_by_the_companys_own_site(model):
     ctx, web, api = _ctx("founder")
-    elsewhere = {**GOOD_COMPANY, "domain": "rival.example"}
-    model(_script([elsewhere]))
+    model(_script([{**GOOD_COMPANY, "domain": "rival.example"}]))
 
-    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
+    await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
 
-    # A page on one site cannot vouch for another site's company.
-    assert web.pooled == [] and api.saved == [] and result.items == []
-    assert result.extra["dropped"] == 1 and "1 dropped" in result.summary
+    assert [m["domain"] for m in api.saved] == ["voltgrid.example"]
 
 
 async def test_a_spoofed_company_domain_is_not_saved_to_the_goal(model):
@@ -392,3 +390,291 @@ def test_other_agents_keep_their_own_label():
     scout = CATALOG["role_scout"]
 
     assert scout.step_label(session.Brief(objective="Find anything at all")) == scout.label
+
+
+NEWS = "https://greenwire.example/recyclers"
+NEWS_TEXT = "Greenwire news. VoltLoop runs a plant near Leipzig. Recupera Metals is in Gothenburg."
+NAMED = {
+    "kind": "company",
+    "relation": "customer",
+    "name": "VoltLoop",
+    "domain": "greenwire.example",
+    "quote": "VoltLoop runs a plant near Leipzig",
+    "url": NEWS,
+}
+
+
+class _News(_Web):
+    """A news page naming companies; `sites` are what a search for them returns."""
+
+    sites: list[dict[str, Any]] = []
+
+    async def web_search(self, query: str, max_results: int = 8) -> dict[str, Any]:
+        self.searches.append(query)
+        page = {"url": NEWS, "title": "Recyclers | Greenwire", "description": ""}
+        found = self.sites if "website" in query else [page]
+        return {"results": found, "unavailable": False}
+
+    async def read_page(self, url: str) -> dict[str, Any]:
+        self.reads.append(url)
+        return {"url": url, "title": "Greenwire", "text": NEWS_TEXT, "outcome": "read"}
+
+    async def search_companies(self, **kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+
+def _news_ctx(journey: str = "explore") -> tuple[MissionContext, _News, _Api]:
+    ctx, _, api = _ctx(journey)
+    ctx.sourcing = _News()  # type: ignore[assignment]
+    return ctx, ctx.sourcing, api  # type: ignore[return-value]
+
+
+def _news_script(findings: list[dict[str, Any]]) -> list[AIMessage]:
+    return [
+        _call("web_search", {"query": "battery recyclers"}, "c1"),
+        _call("read_page", {"url": NEWS}, "c2"),
+        _call("report", {"findings": findings, "done": True}, "c3"),
+    ]
+
+
+async def test_a_company_named_in_the_news_is_saved_with_its_own_site(model):
+    ctx, web, api = _news_ctx()
+    web.sites = [
+        {"url": "https://otherwire.example/x", "title": "VoltLoop expands", "description": ""},
+        {"url": "https://www.voltloop.example/", "title": "VoltLoop", "description": "Recycling"},
+    ]
+    model(_news_script([NAMED]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    # Never the site that published the page.
+    assert [m["domain"] for m in api.saved] == ["voltloop.example"]
+    assert result.items[0]["domain"] == "voltloop.example" and result.extra["dropped"] == 0
+
+
+async def test_a_company_whose_site_is_not_found_stays_a_finding_not_a_match(model):
+    ctx, web, api = _news_ctx()
+    model(_news_script([NAMED]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    assert api.saved == []
+    assert [(i["kind"], i["name"], i.get("domain")) for i in result.items] == [
+        ("fact", "VoltLoop", None)
+    ]
+
+
+async def test_a_failed_site_lookup_does_not_lose_the_findings(model):
+    ctx, web, api = _news_ctx()
+
+    async def down(**kwargs: Any) -> list[dict[str, Any]]:
+        raise RuntimeError("sourcing is down")
+
+    web.search_companies = down  # type: ignore[method-assign]
+    model(_news_script([NAMED]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    assert [i["name"] for i in result.items] == ["VoltLoop"]
+
+
+async def test_site_lookups_are_spent_on_customers_once_each(model):
+    ctx, web, api = _news_ctx("founder")
+    rival = {**NAMED, "name": "Recupera Metals", "relation": "competitor"}
+    again = {**NAMED, "quote": "Greenwire news. VoltLoop runs a plant"}
+    model(_news_script([rival, NAMED, again]))
+
+    await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    assert [q for q in web.searches if "website" in q] == ["VoltLoop official website"]
+
+
+async def test_a_page_address_may_be_reported_with_its_trailing_slash_changed(model):
+    ctx, web, api = _news_ctx()
+    model(_news_script([{**NAMED, "kind": "fact", "url": f"{NEWS}/"}]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    # The address shown is the one that was read.
+    assert [i["url"] for i in result.items] == [NEWS]
+
+
+async def test_our_own_data_can_name_the_companys_site(model):
+    ctx, web, api = _news_ctx()
+
+    async def held(**kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {"domain": "voltage.example", "name": "Voltage"},
+            {"domain": "vl-recycling.example", "name": "VoltLoop GmbH"},
+        ]
+
+    web.search_companies = held  # type: ignore[method-assign]
+    model(_news_script([NAMED]))
+
+    await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    assert [m["domain"] for m in api.saved] == ["vl-recycling.example"]
+    assert len(web.searches) == 1  # no search was spent on it
+
+
+async def test_a_company_the_page_never_names_is_dropped_and_the_reason_kept(model):
+    ctx, web, api = _news_ctx()
+    model(_news_script([{**NAMED, "name": "Nowhere Metals"}]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    assert result.items == [] and api.saved == []
+    assert result.extra["dropped_why"] == {"not_named_on_page": 1}
+
+
+@pytest.mark.parametrize("relation", ["competitor", "other", None])
+async def test_only_a_customer_is_saved_to_a_founders_goal(model, relation):
+    ctx, web, api = _ctx("founder")
+    model(_script([{**GOOD_COMPANY, "relation": relation}]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
+
+    # Still worth knowing about, and still a real company for the shared data.
+    assert api.saved == [] and result.extra["companies"] == 0
+    assert [i["kind"] for i in result.items] == ["fact"]
+    assert [f["kind"] for f in web.pooled] == ["company"]
+
+
+class _Down(ScriptedModel):
+    """Raises for a scripted step that is an error."""
+
+    def _generate(self, *args: Any, **kwargs: Any) -> Any:
+        if self.script and self.script[0].content == "ERROR":
+            self.script.pop(0)
+            raise RuntimeError("model unavailable")
+        return super()._generate(*args, **kwargs)
+
+
+ERROR = AIMessage("ERROR")
+
+
+@pytest.fixture
+def down(monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setattr(session, "RETRY_WAIT_SECONDS", 0)
+
+    def use(script: list[AIMessage]) -> None:
+        async def _model(ctx: MissionContext) -> ScriptedModel:
+            return _Down(script=script)
+
+        monkeypatch.setattr(session, "_model", _model)
+
+    return use
+
+
+async def test_one_model_error_does_not_end_the_session(down):
+    ctx, web, api = _ctx("explore")
+    search, read, report = _script([GOOD_COMPANY])
+    down([search, read, ERROR, report])
+
+    await session.AGENT.run(ctx, session.Brief(objective="Find battery firms"), [])
+
+    assert [m["domain"] for m in api.saved] == ["voltgrid.example"]
+
+
+async def test_what_was_reported_before_the_model_went_down_is_kept(down):
+    ctx, web, api = _ctx("explore")
+    search, read, _ = _script([])
+    early = _call("report", {"findings": [GOOD_COMPANY], "done": False}, "c3")
+    down([search, read, early, *[ERROR] * 9])
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery firms"), [])
+
+    assert [m["domain"] for m in api.saved] == ["voltgrid.example"]
+    assert result.extra["stopped_early"] is True
+
+
+async def test_a_session_with_nothing_to_show_for_a_dead_model_fails(down):
+    ctx, web, api = _ctx("explore")
+    down([ERROR] * 9)
+
+    # The run must say it failed, not that nothing was found.
+    with pytest.raises(RuntimeError):
+        await session.AGENT.run(ctx, session.Brief(objective="Find battery firms"), [])
+
+
+async def test_reports_add_up_and_a_repeat_counts_once(model):
+    ctx, web, api = _ctx("explore")
+    search, read, _ = _script([])
+    fact = {**GOOD_COMPANY, "kind": "fact", "name": "Data centre batteries"}
+    model(
+        [
+            search,
+            read,
+            _call("report", {"findings": [GOOD_COMPANY], "done": False}, "c3"),
+            _call("report", {"findings": [GOOD_COMPANY, fact], "done": True}, "c4"),
+        ]
+    )
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery firms"), [])
+
+    assert [i["name"] for i in result.items] == ["Volt Grid", "Data centre batteries"]
+
+
+async def test_the_last_step_asks_for_the_report(model, monkeypatch):
+    monkeypatch.setattr(session, "MAX_STEPS", 3)
+    ctx, web, api = _ctx("explore")
+    script = _script([GOOD_COMPANY])
+    made: list[ScriptedModel] = []
+
+    async def _model(c: MissionContext) -> ScriptedModel:
+        made.append(ScriptedModel(script=script))
+        return made[0]
+
+    monkeypatch.setattr(session, "_model", _model)
+    await session.AGENT.run(ctx, session.Brief(objective="Find battery firms"), [])
+
+    assert "last step" in str(made[0].seen[2][-1].content)
+
+
+@pytest.mark.parametrize(
+    ("name", "host", "same"),
+    [
+        ("VoltLoop", "voltloop.example", True),
+        ("Volt Loop GmbH", "www.volt-loop.example", True),
+        ("Headrow Dental Practice", "headrowdental.example", True),
+        ("Acme Robotics Ltd", "acme.example", True),
+        ("Norfolk Children's Book Centre", "ncbc.co.example", True),
+        ("Linear", "getlinear.example", True),
+        ("Acme", "jobs.acme.example", True),
+        ("VoltLoop", "greenwire.example", False),
+        ("Headrow Dental Practice", "findadentist.example", False),
+        ("Meta", "metalwire.example", False),
+        ("Al", "alpha.example", False),
+        # A city's site is not the site of a business named after the city.
+        ("Leeds Dental Centre", "leeds.gov.example", False),
+    ],
+)
+def test_a_site_belongs_to_the_company_it_is_named_for(name, host, same):
+    from app.agents.session.site import named_for
+
+    assert named_for(name, host) is same
+
+
+def test_the_site_with_the_whole_name_wins_over_one_with_its_first_word():
+    from app.agents.session.site import known_site
+
+    seen = ["leeds.example", "leedsdentalcentre.example"]
+    page = "https://findadentist.example/leeds"
+    assert known_site("Leeds Dental Centre", page, "", seen) == "leedsdentalcentre.example"
+
+
+async def test_a_persons_employer_is_not_the_site_that_listed_them(model):
+    ctx, web, api = _news_ctx("meet_people")
+    person = {
+        "kind": "person",
+        "name": "Recupera Metals",
+        "org": "Gothenburg",
+        "org_domain": "greenwire.example",
+        "quote": "Recupera Metals is in Gothenburg",
+        "url": NEWS,
+    }
+    model(_news_script([person]))
+
+    await session.AGENT.run(ctx, session.Brief(objective="Find recyclers"), [])
+
+    assert api.people[0]["org_domain"] is None
