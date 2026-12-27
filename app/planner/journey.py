@@ -37,6 +37,10 @@ def _line(value: object, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
+def _search_line(term: str) -> str:
+    return f'Company search: "{term}"'
+
+
 def _lines(value: object, count: int, limit: int) -> list[str]:
     found = [_line(v, limit) for v in value] if isinstance(value, list) else []
     return [v for v in found if len(v) > 1][:count]
@@ -108,7 +112,7 @@ class JourneyPlan:
         """What this run looks for, remembered so the next one looks elsewhere."""
         missions = self.plan.missions if self.plan else []
         terms = [str(m.brief["query"]) for m in missions if m.agent == "company_scout"]
-        return [*self.objectives, *(f'Company search: "{t}"' for t in terms)]
+        return [*self.objectives, *(_search_line(t) for t in terms)]
 
 
 async def plan_journey(
@@ -165,7 +169,9 @@ def _built(
         # Asked for again on purpose is not a repeat.
         objectives = [*asked, *sessions.clean(brief.research, [*tried, *asked])]
         objectives = objectives[: sessions.MAX_OBJECTIVES] or [own_words(goal)]
-    stages = [] if limit else _stages(brief)
+    searched = {t.casefold() for t in tried} if not asked else set()
+    companies = [c for c in brief.companies if _search_line(c).casefold() not in searched]
+    stages = [] if limit else _stages(brief, companies)
     if stages:
         plan = sessions.with_sessions(PlanSpec(missions=stages), objectives)
     elif objectives:
@@ -186,7 +192,7 @@ def _built(
     )
 
 
-def _stages(brief: JourneyBrief) -> list[MissionSpec]:
+def _stages(brief: JourneyBrief, companies: list[str]) -> list[MissionSpec]:
     """Companies searched, judged and saved, then the people and a first message to the
     best of them: the stages the four journeys have, for what this goal needs."""
     missions: list[MissionSpec] = []
@@ -196,10 +202,10 @@ def _stages(brief: JourneyBrief) -> list[MissionSpec]:
         missions.append(MissionSpec(id=mission_id, agent=agent, brief=fields, after=after or []))
         return mission_id
 
-    if brief.companies:
+    if companies:
         place = {"country": brief.country} if brief.country else {}
-        scouts = [add("company_scout", {"query": term, **place}) for term in brief.companies]
-        judge = add("fit_judge", {"terms": brief.companies, "min_score": MIN_SCORE}, scouts)
+        scouts = [add("company_scout", {"query": term, **place}) for term in companies]
+        judge = add("fit_judge", {"terms": companies, "min_score": MIN_SCORE}, scouts)
         add("match_saver", {"limit": 10}, [judge])
     if brief.people is not None and brief.people.who:
         people = add("people_search", brief.people.model_dump())

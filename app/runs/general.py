@@ -19,16 +19,18 @@ def _by_agent(plan: Any, results: dict[str, MissionResult], agent: str) -> Missi
 
 
 def _people_lines(people: MissionResult, drafts: MissionResult | None) -> list[str]:
-    if people.failed:
-        return ["The people search did not finish this time. Research again to retry it."]
     found = people.extra.get("people", 0)
-    if not found:
-        return ["No one fit well enough to suggest this time."]
-    lines = [f"Found {_count(found, 'person', 'people')} to reach."]
+    if people.failed:
+        lines = ["The people search did not finish this time. Research again to retry it."]
+    elif not found:
+        lines = ["No one fit well enough to suggest this time."]
+    else:
+        lines = [f"Found {_count(found, 'person', 'people')} to reach."]
+    # Someone an earlier run found may be written to now.
     written = drafts.extra.get("written", 0) if drafts and not drafts.failed else 0
     if written:
         lines.append(f"{_count(written, 'message', 'messages')} written. They wait for you.")
-    elif people.extra.get("with_email") == 0:
+    elif found and people.extra.get("with_email") == 0:
         lines.append(
             "None has a public email, so no message was written. Connect Hunter or Apollo and "
             "we can look their addresses up."

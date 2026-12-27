@@ -149,6 +149,20 @@ async def test_company_kinds_searched_are_remembered_so_the_next_run_looks_elsew
     assert '- Company search: "book publishers"' in prompts[1]
 
 
+async def test_a_kind_already_searched_is_left_out_unless_the_person_asks_again(answers):
+    answers({**BRIEF, "companies": ["Book Publishers", "literary magazines"]})
+    tried = ['Company search: "book publishers"']
+
+    made = await _plan(tried=tried)
+    again = await _plan(tried=tried, request="Look for book publishers again")
+
+    def searched(plan: Any) -> list[str]:
+        return [m.brief["query"] for m in plan.missions if m.agent == "company_scout"]
+
+    assert searched(made.plan) == ["literary magazines"]
+    assert searched(again.plan) == ["Book Publishers", "literary magazines"]
+
+
 async def test_wrong_shapes_from_the_model_are_cleaned_not_fatal(answers):
     answers(
         {
@@ -332,7 +346,12 @@ async def test_the_words_reach_inroad_api():
 # --- what the person is told ------------------------------------------------------
 
 
-def _line(people: dict[str, int] | None, drafts: dict[str, int] | None, limit: Any = None) -> str:
+def _line(
+    people: dict[str, int] | None,
+    drafts: dict[str, int] | None,
+    limit: Any = None,
+    failed: bool = False,
+) -> str:
     from app.catalog.base import MissionResult
     from app.catalog.plan import MissionSpec, PlanSpec
 
@@ -340,7 +359,7 @@ def _line(people: dict[str, int] | None, drafts: dict[str, int] | None, limit: A
     results["m1"] = MissionResult(items=[{"domain": "a.example"}], summary="")
     if people is not None:
         missions.append(MissionSpec(id="m2", agent="people_search", brief=PEOPLE))
-        results["m2"] = MissionResult(items=[], summary="", extra=people)
+        results["m2"] = MissionResult(items=[], summary="", extra=people, failed=failed)
     if drafts is not None:
         missions.append(MissionSpec(id="m3", agent="outreach_handoff", brief={}, after=["m2"]))
         results["m3"] = MissionResult(items=[], summary="", extra=drafts)
@@ -352,6 +371,12 @@ def test_the_summary_names_companies_people_and_drafts():
 
     assert "1 company" in line and "4 people" in line
     assert "2 messages" in line and "wait for you" in line
+
+
+def test_a_message_written_is_told_even_when_the_people_search_failed():
+    line = _line({}, {"written": 1, "refused": 0}, failed=True)
+
+    assert "did not finish" in line and "1 message written" in line
 
 
 def test_people_without_an_email_come_with_what_to_do_about_it():
