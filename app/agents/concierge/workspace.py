@@ -147,7 +147,13 @@ def workspace_tools(
         if gid is None:
             return "The person has no active goal."
         async with d.emitter.tool("get_workspace", "Looking at your workspace", search) as tool:
-            found = await load(gid, search.strip()[:100])
+            name = search.strip()[:100]
+            found = await load(gid, name)
+            missed = bool(name) and not (
+                found["companies"] or found["people"] or found.get("customers")
+            )
+            if missed:
+                found, name = await load(gid), ""
             tool.done(f"{len(found['companies'])} companies, {len(found['people'])} people")
         # Whole records only, never cut in half; a message's text is shown on its own card.
         shown = {**found, "goal_id": gid}
@@ -162,12 +168,17 @@ def workspace_tools(
             for k, rows in shown.items()
             if rows
         }
+        if missed:
+            slim["search_note"] = (
+                f"Nothing is named {search.strip()[:100]!r}, so this is the whole goal. Go on only "
+                "if one of these is clearly what they mean; else ask."
+            )
         # Said by the lookup itself: left to the prompt, one of two was sometimes picked.
         for matches in (found["companies"], found["people"], found.get("customers", [])):
             # "Bo" is Bo Reyes, not everyone at acmerobotics.example.
-            word = f" {search.strip()}".casefold()
+            word = f" {name}".casefold()
             rows = [r for r in matches if word in f" {r['name']}".casefold()] or matches
-            if search.strip() and len(rows) > 1:
+            if name and len(rows) > 1:
                 slim["ask_first"] = (
                     f"{len(rows)} match this search: {_names(rows[:6])}. If they named one, "
                     "propose no change yet: ask which of these they mean."

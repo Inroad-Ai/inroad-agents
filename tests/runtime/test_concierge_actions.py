@@ -384,3 +384,16 @@ async def test_a_company_our_own_data_holds_can_be_saved(ask):
     await a.call("propose_save_companies", companies=[{"domain": "held.example"}])
 
     assert "held.example" in (await a.cards())[0]["detail"]
+
+
+async def test_a_search_that_matches_nothing_shows_the_whole_goal(ask):
+    """They say "the robotics one"; the saved name is Acme."""
+    a = ask()
+    everything = _workspace()
+    nothing = {**everything, "companies": [], "people": [], "customers": []}
+    a.tools.api.workspace = AsyncMock(side_effect=[nothing, everything])
+
+    out = json.loads(await a.call("get_workspace", search="the robotics one"))
+
+    assert [c["name"] for c in out["companies"]] == ["Acme", "Beta"]
+    assert "Nothing is named" in out["search_note"] and "ask_first" not in out
