@@ -127,6 +127,11 @@ def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 # The most sourcing returns for one job search.
 JOB_POOL = 500
+# Said while the web is unused: the answer is streamed, so this has to come before it.
+CHECK_WEB = (
+    "Our own data holds nothing for this, which does not mean there is none. Call web_search "
+    "now, without asking first, and read what fits before you answer."
+)
 _EMPTY = {"hiring": False, "remote": False, "country": None}
 
 
@@ -281,10 +286,9 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             )
             progress.done(f"Found {len(found)} companies", sources=len(found))
             trusted.update(str(c["domain"]).lower() for c in found if c.get("domain"))
-        if found:
-            await d.emitter.emit(
-                BlockEvent(block={"kind": "items", "items": _company_items(found)})
-            )
+        if not found:
+            return _clip({"companies": [], "widened": widened, **web_next()})
+        await d.emitter.emit(BlockEvent(block={"kind": "items", "items": _company_items(found)}))
         return _clip({"companies": found, "widened": widened})
 
     # Per turn: a few searches, and only the exact addresses they returned may be read.
@@ -297,6 +301,10 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
     found_urls: set[str] = set()
     # Domains that came from the person's own data: safe to research even after outside text.
     trusted: set[str] = set(d.pack.saved_domains)
+
+    def web_next() -> dict[str, str]:
+        """What to do about an empty lookup, until the web was tried in this turn."""
+        return {"next": CHECK_WEB} if web["searches"] == WEB_SEARCHES_PER_TURN else {}
 
     def untrusted(domain: str) -> bool:
         return bool(web["tainted"]) and domain.lower().strip() not in trusted
@@ -402,8 +410,10 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             result["say"] = (
                 "Tell them this many roles were found but left out because their location, "
                 "work preferences or experience level rule them out. Do not suggest those. If "
-                "nothing is listed, say that nothing open to them was found."
+                "nothing is listed, say that nothing open to them was found in our job list."
             )
+        if not found:
+            result |= web_next()
         return _clip({**result, "jobs": found})
 
     async def get_company(domain: str) -> str:
@@ -417,7 +427,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
                 "Found it" if record else "Nothing held for that domain", sources=1 if record else 0
             )
         if not record:
-            return "Nothing held for that domain."
+            return " ".join(["Nothing held for that domain.", *web_next().values()])
         jobs = [{**j, "note": _flag(j, d.pack.profile)} for j in record.get("open_jobs") or []]
         return _clip({**record, "open_jobs": jobs} if jobs else record)
 
