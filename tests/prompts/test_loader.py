@@ -3,6 +3,8 @@ that changes whenever the file does (logged with every model call)."""
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -46,3 +48,13 @@ def test_unknown_prompt_raises():
 def test_shared_grounding_rules_ship_with_the_app():
     rules = (PROMPTS_DIR / "_grounding_rules.md").read_text()
     assert "source" in rules
+
+
+@pytest.mark.parametrize(
+    "name", ["session_planner", "research_session", "next_steps", "super_agent_planner"]
+)
+def test_prompts_that_plan_or_search_know_todays_date(name):
+    text = (PROMPTS_DIR / f"{name}.md").read_text()
+    keys = set(re.findall(r"\$\{(\w+)\}", text)) - {"today"}
+    prompt = load_prompt(name, **dict.fromkeys(keys, "x"))
+    assert f"Today is {date.today().isoformat()}." in prompt.text
