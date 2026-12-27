@@ -55,7 +55,7 @@ async def run_plan(
             return
         inputs = [item for dep in mission.after for item in results[dep].items if dep in results]
         try:
-            async with emitter.mission(mission.id, agent.name, agent.label) as progress:
+            async with emitter.mission(mission.id, agent.name, agent.step_label(brief)) as progress:
                 result = await agent.run(ctx, brief, inputs)
                 progress.done(result.summary, result.sources)
             results[mission.id] = result

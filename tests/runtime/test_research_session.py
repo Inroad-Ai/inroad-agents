@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage
 
 from app.agents.session import agent as session
 from app.catalog.base import MissionContext
+from app.catalog.registry import CATALOG
 from app.executor.budget import RunBudget
 from tests.runtime.fakes import FakeApi, FakeSourcing
 from tests.runtime.test_concierge import ScriptedModel
@@ -376,3 +377,18 @@ async def test_a_found_company_goes_to_the_pool_with_its_industry(model):
     await session.AGENT.run(ctx, session.Brief(objective="Find battery makers"), [])
 
     assert web.pooled[0]["industry"] == "Battery storage"
+
+
+def test_each_session_is_named_by_what_it_looks_for():
+    first = session.AGENT.step_label(session.Brief(objective="Find climate founders in Berlin."))
+    second = session.AGENT.step_label(session.Brief(objective="Find events for founders in May"))
+    long = session.AGENT.step_label(session.Brief(objective="Find climate founders " * 12))
+
+    assert (first, second) == ("Find climate founders in Berlin", "Find events for founders in May")
+    assert len(long) <= session.MAX_LABEL_CHARS and long.endswith(" climate...")
+
+
+def test_other_agents_keep_their_own_label():
+    scout = CATALOG["role_scout"]
+
+    assert scout.step_label(session.Brief(objective="Find anything at all")) == scout.label

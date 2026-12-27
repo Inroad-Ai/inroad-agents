@@ -52,3 +52,9 @@ class SubAgent:
     description: str
     brief_model: type[BaseModel]
     run: RunFn
+    # For an agent that can run several times in one plan: a name for each run,
+    # from its brief, so the steps a person sees are not all the same line.
+    label_of: Callable[[Any], str] | None = None
+
+    def step_label(self, brief: BaseModel) -> str:
+        return self.label_of(brief) if self.label_of else self.label
