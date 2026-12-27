@@ -361,6 +361,17 @@ async def test_starting_work_says_drafts_may_be_sent(db_session, redis, log, jou
     assert "automatic sending" in card.block["detail"]
 
 
+async def test_starting_work_on_a_goal_of_its_own_kind_says_messages_wait(db_session, redis, log):
+    deps, propose = _tool(db_session, redis, log, "turn:own", _Tools(), "propose_start_work")
+    deps.pack.goals[0]["journey"] = "general"
+
+    await propose.ainvoke({"goal_id": str(deps.pack.goals[0]["id"])})
+
+    (card,) = [e for e in await log.read_after("turn:own", 0) if e.type == "approval.required"]
+    assert "Every message waits for you" in card.block["detail"]
+    assert "automatic sending" not in card.block["detail"]
+
+
 async def test_nothing_is_saved_that_the_card_did_not_show(db_session, redis, log):
     deps, propose = _tool(db_session, redis, log, "turn:full", _Tools(), "propose_goal")
 

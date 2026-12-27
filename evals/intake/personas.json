@@ -292,6 +292,99 @@
   "max_questions": 2
  },
  {
+  "key": "sell_newsletter",
+  "opening": "I run a gardening newsletter with 40,000 readers and I want to sell it to someone who will keep it going.",
+  "expect": "general",
+  "slots": {
+   "goal": [
+    "sell"
+   ],
+   "field": [
+    "garden",
+    "newsletter"
+   ]
+  },
+  "answers": {},
+  "facts": [],
+  "kind": "general",
+  "max_questions": 2
+ },
+ {
+  "key": "find_translator",
+  "opening": "I finished a novel in Urdu and I need a literary translator to put it into English.",
+  "expect": "general",
+  "slots": {
+   "goal": [
+    "translat"
+   ],
+   "field": [
+    "novel",
+    "litera",
+    "book",
+    "publish",
+    "translat"
+   ]
+  },
+  "answers": {},
+  "facts": [],
+  "kind": "general",
+  "max_questions": 2
+ },
+ {
+  "key": "win_grant",
+  "opening": "I am an illustrator and I want to find grants I can apply for this year.",
+  "expect": "general",
+  "slots": {
+   "goal": [
+    "grant"
+   ],
+   "field": [
+    "illustrat"
+   ]
+  },
+  "answers": {},
+  "facts": [],
+  "kind": "general",
+  "max_questions": 2
+ },
+ {
+  "key": "hire_first_engineers",
+  "opening": "I run a small company in Berlin and I need to hire our first two backend engineers.",
+  "expect": "general",
+  "slots": {
+   "goal": [
+    "hire",
+    "engineer"
+   ],
+   "field": [
+    "engineer",
+    "backend",
+    "software"
+   ]
+  },
+  "answers": {},
+  "facts": [],
+  "kind": "general",
+  "max_questions": 2
+ },
+ {
+  "key": "charity_sponsors",
+  "opening": "Our school robotics club needs sponsors to pay for a trip to the national final.",
+  "expect": "general",
+  "slots": {
+   "goal": [
+    "sponsor"
+   ],
+   "field": [
+    "robot"
+   ]
+  },
+  "answers": {},
+  "facts": [],
+  "kind": "general",
+  "max_questions": 2
+ },
+ {
   "key": "visa_help",
   "opening": "I am a software engineer in Lagos and I want to find a company that sponsors visas to work in Canada.",
   "expect": "job_seeker",

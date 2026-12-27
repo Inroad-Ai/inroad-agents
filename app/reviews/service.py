@@ -37,7 +37,7 @@ _REVIEW_THREADS = uuid.UUID("6f1c2a54-2b0e-4c55-9d7e-3f8a1b2c4d5e")
 Writer = Callable[[str, str, int], Awaitable[Any]]
 # Journeys whose first messages the review proposes itself: inroad-api's daily
 # drafts are job hunting's.
-_PROPOSES_FIRSTS = ("founder", "meet_people")
+_PROPOSES_FIRSTS = ("founder", "meet_people", "general")
 
 
 def review_thread_id(user_id: uuid.UUID, day: date) -> str:

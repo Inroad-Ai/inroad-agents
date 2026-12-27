@@ -54,8 +54,8 @@ class _Api(FakeApi):
             raise self.opens
         return self.opens
 
-    async def open_meet_people_run(self, user_id, goal_id, *, find_more=False):
-        return await self._open("meet", find_more)
+    async def open_meet_people_run(self, user_id, goal_id, *, find_more=False, words=None):
+        return await self._open("meet", words or find_more)
 
     async def open_founder_run(self, user_id, goal_id):
         return await self._open("founder")

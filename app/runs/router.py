@@ -78,16 +78,18 @@ async def goal_plan(
     user_id: uuid.UUID = Query(...),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Where the goal's newest plan stands and what its missions have done."""
+    """Where the goal's newest plan stands, what its missions have done and what its
+    research found."""
     plan = await repository.latest_plan_for_goal(db, user_id=user_id, goal_id=goal_id)
     if plan is None:
-        return {"status": "none", "steps": [], "summary": ""}
+        return {"status": "none", "steps": [], "summary": "", "findings": []}
     events = await request.app.state.event_log.read_after(service.stream_key(plan.id), 0)
     ended = [e for e in events if e.type == "plan.finished"]
     return {
         "status": plan.status,
         "steps": service.steps_from(events),
         "summary": ended[-1].summary if ended else "",
+        "findings": await service.findings(db, user_id=user_id, goal_id=goal_id),
     }
 
 

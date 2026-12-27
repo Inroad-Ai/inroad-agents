@@ -1,0 +1,5 @@
+- job_seeker: they want a job, an internship or a career move for themselves, and companies hiring for it.
+- founder: they sell or are building a product, and want customers to buy it (shops and wholesale buyers too) or investors to back it. Someone who only says they need customers is this too. Having a company or a project is not enough: what they want must be customers or investors. Their own freelance work is not a product.
+- explore: they are curious about an industry, a technology or a field and want to understand it. Choosing a course or a degree is not this.
+- meet_people: they want to meet people: a co-founder, a mentor, people in a role or a field to talk to.
+- general: anything else they want found or decided: clients for their own freelance work, which degree or course to apply to, staff to hire, a partner or a pilot site for a project, a buyer for their whole business, a grant, sponsors, a translator or another professional.
