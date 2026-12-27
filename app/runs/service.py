@@ -10,6 +10,7 @@ from typing import Any
 from arq.connections import ArqRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.session.agent import AGENT as RESEARCH_SESSION
 from app.catalog.base import MissionContext, MissionResult
 from app.catalog.plan import validate_plan
 from app.catalog.registry import CATALOG
@@ -89,6 +90,25 @@ def steps_from(events: list[Any]) -> list[dict[str, Any]]:
             continue
         steps[event.mission_id] = {"label": event.label, "state": state, "detail": detail}
     return list(steps.values())
+
+
+MAX_FINDINGS = 20
+_FINDING_FIELDS = ("kind", "name", "quote", "url", "why", "title", "org", "domain")
+
+
+async def findings(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """What the goal's newest research found, as its screens show it: each once, with its
+    source."""
+    found = await repository.latest_findings(
+        db, user_id=user_id, goal_id=goal_id, agent=RESEARCH_SESSION.name
+    )
+    first: dict[tuple[Any, Any], dict[str, Any]] = {}
+    for item in found:
+        shown = {k: item[k] for k in _FINDING_FIELDS if item.get(k)}
+        first.setdefault((shown.get("name"), shown.get("quote")), shown)
+    return list(first.values())[:MAX_FINDINGS]
 
 
 def _brief_text(brief: dict[str, Any]) -> str:
