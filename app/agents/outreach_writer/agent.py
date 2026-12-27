@@ -6,11 +6,12 @@ writes again with the reason, up to three times. It never sends."""
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from app.connectors.inroad_api.tools import DraftRefused, DraftRejected, InroadApi
 from app.llm.factory import structured
@@ -22,15 +23,27 @@ logger = logging.getLogger(__name__)
 MAX_TRIES = 3
 
 
+def _body(value: Any) -> Any:
+    """The model sometimes writes the subject line into the message as well."""
+    return (
+        re.sub(r"\A\s*subject:[^\n]*\n+", "", value, flags=re.I)
+        if isinstance(value, str)
+        else value
+    )
+
+
+Body = Annotated[str, BeforeValidator(_body)]
+
+
 class Message(BaseModel):
     fact_id: str = Field(description="The id of the one fact the message is built on")
     subject: str
-    message: str = Field(description="The message body only: no greeting, no sign-off")
+    message: Body = Field(description="The message body only: no greeting, no sign-off")
 
 
 class FounderMessage(BaseModel):
     subject: str
-    message: str = Field(description="The email, starting with the greeting given")
+    message: Body = Field(description="The email, starting with the greeting given")
     linkedin_message: str
 
 

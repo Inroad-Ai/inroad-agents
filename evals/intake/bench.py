@@ -9,6 +9,7 @@ nothing is stored. It calls the live model and spends tokens on the key you give
         --models gemini-2.5-flash-lite,gemini-3.1-flash-lite --max-calls 800
     ... --only designer_student,gibberish      # a few people
     ... --parallel 3                           # people at once (default 3)
+    ... --runs 3                               # each person three times
 
 Per person: did it end on the right path (a confident or assumed ending on the wrong
 path, or on a path for someone unclear, is the worst result), were the expected facts
@@ -245,6 +246,7 @@ async def main() -> None:
     parser.add_argument("--parallel", type=int, default=3)
     parser.add_argument("--max-calls", type=int, default=600)
     parser.add_argument("--rpm", type=float, default=8, help="model calls per minute, per model")
+    parser.add_argument("--runs", type=int, default=1, help="times each person is run")
     args = parser.parse_args()
     key = os.environ.get("INTAKE_BENCH_GEMINI_API_KEY", "")
     if not key:
@@ -254,6 +256,7 @@ async def main() -> None:
     if args.only:
         wanted = set(args.only.split(","))
         people = [p for p in people if p["key"] in wanted]
+    people = people * args.runs
     budget = Budget(args.max_calls)
     runs: dict[str, list[dict[str, Any]]] = {}
     for model in args.models.split(","):

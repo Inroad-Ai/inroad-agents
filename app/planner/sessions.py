@@ -57,6 +57,14 @@ def _new(plan: PlanSpec, objectives: list[str], room: int) -> list[MissionSpec]:
     ]
 
 
+def session_missions(objectives: list[str]) -> list[MissionSpec]:
+    """A plan that is only research."""
+    return [
+        MissionSpec(id=f"m{i}", agent=SESSION, brief={"objective": objective})
+        for i, objective in enumerate(objectives, start=1)
+    ]
+
+
 def with_sessions(plan: PlanSpec, objectives: list[str]) -> PlanSpec:
     """The plan with one session per objective, run beside its required missions and
     finished before the writers, who then also write to people the sessions found."""
@@ -77,7 +85,7 @@ def round_plan(plan: PlanSpec, objectives: list[str]) -> PlanSpec | None:
     return PlanSpec(missions=added, rationale="A further round of research") if added else None
 
 
-def _clean(objectives: list[str], tried: list[str]) -> list[str]:
+def clean(objectives: list[str], tried: list[str]) -> list[str]:
     seen = {" ".join(t.lower().split()) for t in tried}
     out: list[str] = []
     for raw in objectives:
@@ -112,7 +120,7 @@ async def propose(
             request=(request or "nothing beyond the goal")[:1000],
         )
         answer = await structured(choice, ObjectiveList).ainvoke(prompt.text)
-        return _clean(ObjectiveList.model_validate(answer).objectives, tried)
+        return clean(ObjectiveList.model_validate(answer).objectives, tried)
     except Exception as exc:  # noqa: BLE001 - no model, no sessions; the playbook still runs
         logger.warning("sessions.propose_failed", extra={"extra_fields": failure_fields(exc)})
         return []

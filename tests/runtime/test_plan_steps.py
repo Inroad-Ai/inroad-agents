@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.main import app
 from app.runs import repository, service
+from app.runs.models import Artifact
 from app.streaming.events import (
     MissionCompleted,
     MissionFailed,
@@ -133,4 +134,60 @@ async def test_a_goals_newest_plan_is_read_with_its_steps_for_its_owner_only(
         "detail": "1 steps planned",
     }
     assert mine.json()["summary"] == "Found 2 schools."
-    assert other.json() == {"status": "none", "steps": [], "summary": ""}
+    assert other.json() == {"status": "none", "steps": [], "summary": "", "findings": []}
+
+
+async def _researched(db_session, user, goal, items, minutes_ago) -> None:
+    plan = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal,
+        api_run_id=None,
+        trigger="run_started",
+        goal_intent_version=None,
+    )
+    plan.created_at = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    db_session.add(
+        Artifact(
+            user_id=user,
+            plan_id=plan.id,
+            kind="research_session_result",
+            payload={"items": items, "objective": "Private objective"},
+            produced_by="research_session",
+        )
+    )
+    await db_session.commit()
+
+
+async def test_a_goal_shows_what_its_newest_research_found_to_its_owner_only(
+    api_client, db_session, log
+):
+    user, goal = uuid.uuid4(), uuid.uuid4()
+    fact = {
+        "kind": "fact",
+        "name": "Harbour Hospital sponsors nurses",
+        "quote": "We sponsor visas for nurses",
+        "url": "https://harbour.example/visas",
+        "why": "You need a sponsor",
+        "relation": "other",
+    }
+    old = {**fact, "name": "Out of date"}
+    await _researched(db_session, user, goal, [old], minutes_ago=30)
+    await _researched(db_session, user, goal, [fact, fact], minutes_ago=20)
+    # Still looking: what the run before it found stays on screen.
+    await _researched(db_session, user, goal, [], minutes_ago=1)
+    app.state.event_log = log
+
+    mine = await api_client.get(f"/v1/goals/{goal}/plan", params={"user_id": str(user)})
+    other = await api_client.get(f"/v1/goals/{goal}/plan", params={"user_id": str(uuid.uuid4())})
+
+    assert mine.json()["findings"] == [
+        {
+            "kind": "fact",
+            "name": "Harbour Hospital sponsors nurses",
+            "quote": "We sponsor visas for nurses",
+            "url": "https://harbour.example/visas",
+            "why": "You need a sponsor",
+        }
+    ]
+    assert other.json()["findings"] == []

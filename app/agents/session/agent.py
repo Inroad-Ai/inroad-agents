@@ -1,21 +1,33 @@
 """Research Session: one free objective worked with a few tools over the live web and
 our own data. Whatever the model says is checked by code: a finding is kept only when its
-page was read in this session and its quote is on that page. What is kept is saved where
-the journey reads it, and the public facts join the shared pool."""
+page was read in this session and its quote is on that page, and a company is saved only
+with its own website (site.py). What is kept is saved where the journey reads it, and the
+public facts join the shared pool. Findings are reported as they are found, so a model
+that goes down costs only what it had not reported yet."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+from collections import Counter
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langchain_core.runnables import Runnable
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, ValidationError
 
+from app.agents.session.site import held_site, host_of, known_site, named_for, searched_site
 from app.catalog.base import MissionContext, MissionResult, SubAgent
 from app.core.logging import exception_fields
 from app.executor.budget import RunBudget
@@ -35,12 +47,14 @@ SHOWN_CHARS = 5000
 SAVES_COMPANIES = frozenset({"founder", "explore", "general"})
 SAVES_PEOPLE = frozenset({"meet_people", "general"})
 SPENT = "The allowance for this is spent. Report what you have."
+LAST_STEP = "This is your last step: call report now with everything not reported yet, done true."
+# A provider's own retries ran first; past this the model is down, not slow.
+MAX_MODEL_ERRORS = 2
+RETRY_WAIT_SECONDS = 3.0
+# Web searches one session may spend finding the site of a company named on another page.
+MAX_SITE_SEARCHES = 4
 # What of the person's profile a session may see: what a search needs, nothing that names them.
 PROFILE_FIELDS = ("target_roles", "skills", "location", "work_preference", "seniority")
-
-
-def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower().removeprefix("www.")
 
 
 def plain_url(url: str) -> bool:
@@ -74,6 +88,9 @@ class Finding(BaseModel):
     title: str | None = Field(default=None, max_length=160)
     # For a company: its niche in a few words ("children's book publishing"), so search finds it.
     industry: str | None = Field(default=None, max_length=80)
+    # What the company is to the goal: customer or competitor when it sells a product
+    # (founder), wanted or other when it is a goal of its own kind (general).
+    relation: Literal["customer", "competitor", "wanted", "other"] | None = None
 
 
 _SAME = str.maketrans(
@@ -133,20 +150,42 @@ def _in_order(parts: list[str], page: str) -> bool:
 def ground(findings: list[dict[str, Any]], pages: dict[str, str]) -> list[Finding]:
     """The findings whose page this session read and whose quote is on it; a person's
     quote must name them. Anything malformed is dropped, never repaired."""
+    return _ground(findings, pages)[0]
+
+
+def _ground(
+    findings: list[dict[str, Any]], pages: dict[str, str]
+) -> tuple[list[Finding], Counter[str]]:
     kept: list[Finding] = []
+    dropped: Counter[str] = Counter()
     for raw in findings:
         try:
             finding = Finding.model_validate(raw)
         except ValueError:
+            dropped["malformed"] += 1
             continue
-        text = pages.get(finding.url)
-        quote = _squash(finding.quote)
-        if text is None or not _quoted_on(quote, _squash(text)):
-            continue
-        if finding.kind == "person" and not _has_words(quote, finding.name):
-            continue
-        kept.append(finding)
-    return kept
+        if reason := _ungrounded(finding, pages.get(finding.url)):
+            dropped[reason] += 1
+        else:
+            kept.append(finding)
+    return kept, dropped
+
+
+def _ungrounded(finding: Finding, text: str | None) -> str | None:
+    """Why this finding cannot be kept, or None."""
+    if text is None:
+        return "page_not_read"
+    quote, page = _squash(finding.quote), _squash(text)
+    if not _quoted_on(quote, page):
+        return "quote_not_on_page"
+    if finding.kind == "person":
+        if not _has_words(quote, finding.name):
+            return "not_named_in_quote"
+        if not _tied_to_page(finding, quote, page):
+            return "person_not_tied_to_page"
+    if finding.kind == "company" and not _has_words(page, finding.name):
+        return "not_named_on_page"
+    return None
 
 
 def _has_words(text: str, phrase: str | None) -> bool:
@@ -165,17 +204,9 @@ def _tied_to_page(finding: Finding, quote: str, page: str) -> bool:
     )
 
 
-def vet(kept: list[Finding], pages: dict[str, str]) -> list[Finding]:
-    """What may be saved: a company only on its own site (as for the shared pool), a person
-    only when something beyond their name is on the page they were found on."""
-    out: list[Finding] = []
-    for f in kept:
-        if f.kind == "company" and (not f.domain or _host(f.url) != f.domain.lower()):
-            continue
-        if f.kind == "person" and not _tied_to_page(f, _squash(f.quote), _squash(pages[f.url])):
-            continue
-        out.append(f)
-    return out
+def _same_page(url: str) -> str:
+    """An address as compared: models drop or add its last slash and "www."."""
+    return url.strip().rstrip("/").replace("://www.", "://", 1)
 
 
 async def _model(ctx: MissionContext) -> BaseChatModel:
@@ -189,7 +220,11 @@ class _Session:
         self.pages: dict[str, str] = {}
         # The addresses a search returned: the only ones a page may be read at.
         self.urls: set[str] = set()
-        self.reported: list[dict[str, Any]] | None = None
+        self.reported: list[dict[str, Any]] = []
+        self.done = False
+        self.site_searches = MAX_SITE_SEARCHES
+        self.stopped_early = False
+        self.model_errors = 0
 
     async def web_search(self, query: str) -> str:
         if not self.budget.spend("searches"):
@@ -244,9 +279,35 @@ class _Session:
         company = await self.ctx.sourcing.company(domain)
         return json.dumps(company)[:3000] if company else "Not in our data."
 
-    async def report(self, findings: list[Any]) -> str:
-        self.reported = [f.model_dump() if isinstance(f, BaseModel) else f for f in findings]
-        return "Reported."
+    async def report(self, findings: list[Any], done: bool = True) -> str:
+        read = {_same_page(url): url for url in self.pages}
+        for finding in findings:
+            raw = finding.model_dump() if isinstance(finding, BaseModel) else finding
+            if isinstance(raw, dict) and isinstance(raw.get("url"), str):
+                raw = {**raw, "url": read.get(_same_page(raw["url"]), raw["url"])}
+            if raw not in self.reported:
+                self.reported.append(raw)
+        self.done = done
+        return "Reported." if done else "Saved. Carry on, and do not report these again."
+
+    async def own_site(self, f: Finding, look_up: bool) -> str | None:
+        """The website of the company in `f`, never the site that only wrote about it. A
+        lookup that fails costs the site, not the finding."""
+        seen = sorted((host_of(u) for u in self.urls), key=lambda h: h != f.domain)
+        if site := known_site(f.name, f.url, self.pages[f.url], seen):
+            return site
+        if not look_up:
+            return None
+        try:
+            if site := await held_site(f.name, self.ctx.sourcing):
+                return site
+            if self.site_searches <= 0 or not self.budget.spend("searches"):
+                return None
+            self.site_searches -= 1
+            return await searched_site(f.name, f.industry, self.ctx.sourcing)
+        except Exception as exc:  # noqa: BLE001 - the finding is kept without its site
+            logger.warning("session.site_failed", extra={"extra_fields": exception_fields(exc)})
+            return None
 
     def tools(self) -> list[StructuredTool]:
         def make(fn: Any, name: str, description: str, schema: type[BaseModel]) -> StructuredTool:
@@ -276,6 +337,7 @@ class _Session:
         class _Report(BaseModel):
             # Typed, so the model is held to each field; an untyped list came back garbled.
             findings: list[Finding] = Field(max_length=20)
+            done: bool = True
 
         return [
             make(self.web_search, "web_search", "Search the live web for pages.", _Query),
@@ -291,12 +353,32 @@ class _Session:
             make(
                 self.report,
                 "report",
-                "Finish: the findings, each with kind, name, quote, url, why and, for a "
-                "company, domain and industry (its niche in a few words); for a person, "
-                "org, org_domain and title.",
+                "Save findings, each with kind, name, quote, url, why and, for a company, "
+                "domain, industry (its niche in a few words) and, on a founder or general "
+                "goal, relation; for a person, org, org_domain and title. done false saves "
+                "them and carries on; done true ends the session.",
                 _Report,
             ),
         ]
+
+
+async def _reply(
+    bound: Runnable[LanguageModelInput, AIMessage], messages: list[BaseMessage], session: _Session
+) -> AIMessage | None:
+    """The model's next message. When it stays down: None if something was already reported,
+    so that is kept, and the error itself if there is nothing to show."""
+    while True:
+        try:
+            return await bound.ainvoke(messages)
+        except Exception as exc:  # noqa: BLE001 - retried, then raised or recorded
+            session.model_errors += 1
+            logger.warning("session.model_error", extra={"extra_fields": exception_fields(exc)})
+            if session.model_errors > MAX_MODEL_ERRORS:
+                if not session.reported:
+                    raise
+                session.stopped_early = True
+                return None
+            await asyncio.sleep(RETRY_WAIT_SECONDS * session.model_errors)
 
 
 async def _loop(model: BaseChatModel, session: _Session, system: str, objective: str) -> None:
@@ -304,12 +386,16 @@ async def _loop(model: BaseChatModel, session: _Session, system: str, objective:
     bound = model.bind_tools(list(tools.values()))
     messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(objective)]
     calls_left = LLMBudget(MAX_STEPS)
-    while session.reported is None:
+    while not session.done:
         try:
             calls_left.reserve()
         except BudgetExceeded:
             return
-        reply = await bound.ainvoke(messages)
+        if calls_left.used == calls_left.max_calls:
+            messages.append(HumanMessage(LAST_STEP))
+        reply = await _reply(bound, messages, session)
+        if reply is None:
+            return
         messages.append(reply)
         if not getattr(reply, "tool_calls", None):
             return
@@ -344,9 +430,37 @@ def _match(finding: Finding) -> dict[str, Any]:
     }
 
 
-async def _save(ctx: MissionContext, kept: list[Finding]) -> dict[str, int]:
-    journey = str(ctx.goal.get("journey") or "")
-    goal_id = ctx.goal.get("id")
+async def _settle(session: _Session, kept: list[Finding]) -> list[Finding]:
+    """Every company with its own website. One whose site is not found is still true and
+    worth showing, so it stays as a fact: it is never saved under someone else's site.
+    Only the sites of companies the goal keeps are looked up: each look-up is paid."""
+    journey = str(session.ctx.goal.get("journey") or "")
+    sites: dict[str, str | None] = {}
+    settled: list[Finding] = []
+    for f in kept:
+        if f.kind == "company":
+            name = _squash(f.name)
+            if name not in sites:
+                sites[name] = await session.own_site(f, look_up=_belongs(journey, f))
+            site = sites[name]
+            f = f.model_copy(update={"domain": site, "kind": "company" if site else "fact"})
+        elif f.org_domain and not (f.org and named_for(f.org, f.org_domain)):
+            f = f.model_copy(update={"org_domain": None})
+        settled.append(f)
+    return _once_each(settled)
+
+
+def _once_each(found: list[Finding]) -> list[Finding]:
+    first: dict[tuple[str, str], Finding] = {}
+    for f in found:
+        key = (f.kind, f.domain or _squash(f.name))
+        if f.kind == "fact":
+            key = (f.kind, f"{_squash(f.name)} {_squash(f.quote)}")
+        first.setdefault(key, f)
+    return list(first.values())
+
+
+async def _pool(ctx: MissionContext, kept: list[Finding]) -> None:
     pool = [
         {
             "kind": f.kind,
@@ -362,7 +476,32 @@ async def _save(ctx: MissionContext, kept: list[Finding]) -> dict[str, int]:
     ]
     if pool:
         await ctx.sourcing.save_findings(pool)
-    companies = [f for f in kept if f.kind == "company" and f.domain]
+
+
+def _belongs(journey: str, f: Finding) -> bool:
+    """Whether a company is a result for the goal. A founder's goal holds likely customers
+    only. A goal of its own kind drops what the session itself says is not wanted."""
+    if journey == "founder":
+        return f.relation == "customer"
+    if journey == "general":
+        return f.relation not in ("competitor", "other")
+    return True
+
+
+def _for_goal(journey: str, kept: list[Finding]) -> list[Finding]:
+    """A company that does not belong on the goal stays as something found out."""
+    return [
+        f.model_copy(update={"kind": "fact"})
+        if f.kind == "company" and not _belongs(journey, f)
+        else f
+        for f in kept
+    ]
+
+
+async def _save(ctx: MissionContext, kept: list[Finding]) -> dict[str, int]:
+    journey = str(ctx.goal.get("journey") or "")
+    goal_id = ctx.goal.get("id")
+    companies = [f for f in kept if f.kind == "company"]
     saved = {"companies": len(companies), "people": 0}
     if companies and journey in SAVES_COMPANIES and goal_id:
         await ctx.api.save_matches(ctx.user_id, goal_id, [_match(f) for f in companies], None)
@@ -398,19 +537,30 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
         profile=json.dumps({k: ctx.profile[k] for k in PROFILE_FIELDS if k in ctx.profile})[:1500],
     )
     await _loop(await _model(ctx), session, prompt.text, brief.objective)
-    reported = session.reported or []
-    kept = vet(ground(reported, session.pages), session.pages)
-    dropped = len(reported) - len(kept)
-    saved = await _save(ctx, kept) if kept else {"companies": 0, "people": 0}
-    facts = sum(1 for f in kept if f.kind == "fact")
+    grounded, why = _ground(session.reported, session.pages)
+    kept = await _settle(session, grounded)
+    await _pool(ctx, kept)
+    kept = _for_goal(str(ctx.goal.get("journey") or ""), kept)
+    saved = await _save(ctx, kept)
+    dropped = why.total()
+    if dropped:
+        logger.info("session.dropped", extra={"extra_fields": dict(why)})
     return MissionResult(
         items=[f.model_dump(exclude_none=True) for f in kept],
         summary=(
             f"{len(kept)} grounded finding{'' if len(kept) == 1 else 's'}"
             + (f", {dropped} dropped as unverified" if dropped else "")
+            + (", stopped early" if session.stopped_early else "")
         ),
         sources=len(session.pages),
-        extra={**saved, "facts": facts, "dropped": dropped, "objective": brief.objective},
+        extra={
+            **saved,
+            "facts": sum(1 for f in kept if f.kind == "fact"),
+            "dropped": dropped,
+            "dropped_why": dict(why),
+            "stopped_early": session.stopped_early,
+            "objective": brief.objective,
+        },
     )
 
 

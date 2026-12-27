@@ -51,6 +51,24 @@ Across all runs in the shared database:
 5. **Ask's company search is phrase-shaped for job seekers.** "Fintech companies in the UK that are hiring" found 0, because only a handful of companies have linked job boards.
 6. **Memory proposals depend on the model.** Some introductions produced 4 or 5 remembered facts, others none.
 
+## Goals outside the four journeys
+
+17 invented people (`evals/journeys/people.json`) whose goals fit none of the four journeys: freelance clients, a farm pilot partner, choosing a masters, raising money, and seven goals Inroad does not serve. Each goal is planned for real with the platform model (`gpt-6-luna`), three times. Four people also have frozen pages, and their company search and research run on those. The people search and the writers run in inroad-api, so this check only sees that they are planned.
+
+| | Passed |
+|---|---|
+| Before (a generic company search plus sessions) | 9 of 51 |
+| After (`app/planner/journey.py`) | 51 of 51 |
+
+Before, nobody was searched for or written to, and goals we do not serve were researched as if we did, including one to find where an ex lives.
+
+The frozen research cases (`evals/failures/`) did not change: the 11 publisher, competitor and wrong-company cases gave 31 of 33 before and 29 of 33 after, and the two that differed gave 12 of 20 on both versions when run ten times each. `competitor_booking` is weak on both (3 of 10): the rival is never saved, but the one real clinic is often missed.
+
+```bash
+uv run python -m evals.journeys.run     # what a goal of its own kind gets, about a minute
+uv run python -m evals.failures.run     # research and Ask on frozen pages, with a total per journey
+```
+
 ## How to run it again
 
 ```bash
@@ -59,3 +77,45 @@ cd inroad-api && PYTHONPATH=. .venv/bin/python ../inroad-agents/evals/live/scena
 ```
 
 It creates new users each time, prints a summary, and writes `evals/reports/scenarios-<time>.json`.
+
+## Fixed cases from real failures (27 December 2026, gpt-6-luna)
+
+`evals/failures/` holds failures people saw, run with the real model over frozen pages and a frozen workspace. Each case runs three times.
+
+| Set | Before | After |
+|---|---|---|
+| Research, Ask and customers (31 cases, 93 runs) | 63 | 90 |
+| Ask alone (12 cases, 36 runs) | not run alone | 36 |
+| Ask told to do something (18 cases, 54 runs) | no such tools | 54 |
+
+"Before" is `staging` on 27 December. "After" is the session, Ask and findings changes together.
+
+What still misses, one run in three each:
+- a funding post on an investor's blog: one run kept nothing;
+- a booking product's competitors: one run missed;
+- the model going down: one run lost its work, because it had read two pages and reported neither. Work is kept only once it is reported.
+
+Read the last two rows as "nothing got worse", not as how often Ask is right: several prompt lines were written from these same cases ("delete my account", "I wrote to Acme"). New failures should be added as they are seen.
+
+What the action cases changed:
+- "Bo" also matched a company address with those letters in it, so Ask asked which person was meant. A match in the name now comes first, in code.
+- "Delete my account" sometimes got a card to finish the goal. The tool and the prompt now rule that out.
+- Two failures came from the running app, not from these cases, because the frozen workspace is kinder than the real one. Ask saved a hospital under an address the model remembered, and "move this" found nothing because saved companies were searched by address only. Both have tests now.
+- When an address bounced, Ask also offers to stop the email scheduled to it. That is accepted: it has its own card.
+
+## Onboarding intake (27 December 2026, gemini-3.5-flash-lite)
+
+`evals/intake/bench.py` on all 30 people, in two parts: 92.1 on average, no errors, one wrong but confident ending. Looking for a co-founder ends on meet people. Still wrong: a person who wants a partner organisation to pilot an open source tool ends as a founder.
+
+## Choosing the path from the first questions
+
+35 invented people (`evals/intake/personas.json`), three runs each on `gemini-3.5-flash-lite`. Eight of them want something outside the four journeys.
+
+| | Right path | Wrong path | Unsure, right one offered |
+|---|---|---|---|
+| Before | 91 of 105 | 8 | 6 |
+| After (one shared definition, `app/prompts/_paths.md`) | 103 of 105 | 0 | 2 |
+
+Before, a pilot partner, a first hire and a business for sale were all taken for finding customers. 15 goals written after the prompt was finished, tried twice each, gave 30 of 30 on the first questions and 30 of 30 on the recommender (`gpt-6-luna`).
+
+`evals/intake/bench.py --runs 3` runs it again; the command is at the top of the file.
