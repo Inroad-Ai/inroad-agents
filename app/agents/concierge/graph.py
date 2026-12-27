@@ -19,6 +19,7 @@ from langchain_core.messages import (
 )
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, MessagesState, StateGraph
+from pydantic import ValidationError
 
 from app.llm.output import text_of
 from app.streaming.emitter import Emitter
@@ -66,6 +67,12 @@ def recent(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
     ]
 
 
+def _what_is_wrong(exc: ValidationError) -> str:
+    """Which arguments to change, so the model can call again instead of giving up."""
+    problems = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5]]
+    return f"That call was not valid, so nothing ran. Fix it and call again. {'; '.join(problems)}"
+
+
 def build_graph(
     model: BaseChatModel, tools: list[BaseTool], checkpointer: Any, emitter: Emitter, system: str
 ) -> Any:
@@ -92,9 +99,13 @@ def build_graph(
             tool = tool_map.get(call["name"])
             try:
                 content = await tool.ainvoke(call["args"]) if tool else "Unknown tool."
+            except ValidationError as exc:
+                content = _what_is_wrong(exc)
             except Exception:  # noqa: BLE001 - the model is told, the turn goes on
                 content = "That tool failed. Tell the person briefly and carry on."
-            results.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
+            results.append(
+                ToolMessage(content=str(content), tool_call_id=call["id"], name=call["name"])
+            )
         return {"messages": results}
 
     def route(state: MessagesState) -> str:

@@ -12,6 +12,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.agents.concierge.files import MAX_FILES, outline
 from app.agents.concierge.graph import MAX_STEPS, build_graph
 from app.agents.concierge.tools import TurnDeps, build_tools
 from app.agents.concierge.workspace import make_changes
@@ -68,6 +69,8 @@ def _system_prompt(
     earlier: list[str] | None = None,
     focus_goal_id: str | None = None,
     viewing: dict[str, Any] | None = None,
+    files: list[dict[str, Any]] | None = None,
+    attached: set[str] | None = None,
 ) -> str:
     goal = pack.goal(focus_goal_id) if focus_goal_id else None
     focus = (
@@ -83,8 +86,17 @@ def _system_prompt(
         }
         for g in pack.goals
     ]
+    listed = [
+        {
+            "id": f["ref"],
+            **{k: f[k] for k in ("name", "kind", "outline", "note") if f[k]},
+            **({"attached": "to this message"} if f["upload_id"] in (attached or ()) else {}),
+        }
+        for f in files or []
+    ]
     return load_prompt(
         "concierge",
+        files="\n".join(json.dumps(f, ensure_ascii=False) for f in listed) or "none",
         focus=focus,
         viewing=json.dumps(viewing) if viewing else "none in particular",
         goals=json.dumps(goals) or "none yet",
@@ -109,6 +121,7 @@ async def run_turn(
     capability: str | None = None,
     goal_id: uuid.UUID | None = None,
     viewing: dict[str, Any] | None = None,
+    files: list[dict[str, Any]] | None = None,
 ) -> None:
     emitter = Emitter(state.event_log, stream_key(thread_id, turn_id))
     await emitter.emit(TurnStarted(turn_id=turn_id))
@@ -125,6 +138,7 @@ async def run_turn(
             capability,
             str(goal_id) if goal_id else None,
             viewing,
+            files or [],
         )
         if messages:
             turn = sum(isinstance(m, HumanMessage) for m in messages)
@@ -144,12 +158,17 @@ async def _run_turn(
     capability: str | None,
     focus_goal_id: str | None = None,
     viewing: dict[str, Any] | None = None,
+    attached: list[dict[str, Any]] | None = None,
 ) -> list[Any] | None:
     """The turn's messages when it completed, else None."""
     connectors = build_connectors(capability)
     choice = None
     try:
         async with async_session_factory() as db:
+            files = await _keep_files(db, user_id, thread_id, attached or [])
+            if files is None:
+                await emitter.emit(ErrorEvent(code="too_many_files"))
+                return None
             pack = await builder.build(db, connectors.api, user_id)
             episodes = [
                 e.summary for e in await memory_repository.recent_episodes(db, user_id=user_id)
@@ -168,16 +187,26 @@ async def _run_turn(
                 focus_goal_id=focus_goal_id,
                 viewing=viewing,
                 said=text,
+                thread_id=thread_id,
+                files=files,
             )
             graph = build_graph(
                 build_chat_model(choice),
                 build_tools(deps),
                 state.checkpointer,
                 emitter,
-                _system_prompt(pack, episodes, earlier, focus_goal_id, viewing),
+                _system_prompt(
+                    pack,
+                    episodes,
+                    earlier,
+                    focus_goal_id,
+                    viewing,
+                    files,
+                    {f["id"] for f in attached or []},
+                ),
             )
             final = await graph.ainvoke(
-                {"messages": [HumanMessage(text)]},
+                {"messages": [HumanMessage(text, additional_kwargs=_names(attached or []))]},
                 {"configurable": {"thread_id": thread_id}, "recursion_limit": MAX_STEPS},
             )
             await emitter.emit(TurnCompleted(usage={"model": f"{choice.provider}:{choice.model}"}))
@@ -202,6 +231,28 @@ async def _run_turn(
     finally:
         await connectors.aclose()
     return messages
+
+
+def _names(attached: list[dict[str, Any]]) -> dict[str, Any]:
+    """Kept on the message for the reopened thread; no provider is sent it."""
+    return {"files": [f["name"] for f in attached]} if attached else {}
+
+
+async def _keep_files(
+    db: Any, user_id: uuid.UUID, thread_id: str, attached: list[dict[str, Any]]
+) -> list[dict[str, Any]] | None:
+    """Every file of the thread, with the new ones saved first, whatever becomes of the
+    turn. None when it would hold too many."""
+    held = await conversations_repository.files_for(db, user_id=user_id, thread_id=thread_id)
+    known = {f["upload_id"] for f in held}
+    new = [{**f, "outline": outline(f)} for f in attached if f["id"] not in known]
+    if not new:
+        return held
+    if len(held) + len(new) > MAX_FILES:
+        return None
+    await conversations_repository.keep_files(db, user_id=user_id, thread_id=thread_id, files=new)
+    await db.commit()
+    return await conversations_repository.files_for(db, user_id=user_id, thread_id=thread_id)
 
 
 async def _remember_thread(
@@ -516,7 +567,8 @@ def history_items(
     for m in messages:
         text = text_of(m).strip()
         if isinstance(m, HumanMessage):
-            turns.append([{"role": "user", "text": text}] if text else [])
+            files = m.additional_kwargs.get("files") or []
+            turns.append([{"role": "user", "text": text, "files": files}] if text else [])
         elif isinstance(m, AIMessage) and text:
             turns[-1].append({"role": "assistant", "text": text, "cards": []})
     for card in cards:

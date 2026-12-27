@@ -65,10 +65,17 @@ async def test_send_message_passes_the_capability_to_the_turn(
     user = uuid.uuid4()
     response = await api_client.post(
         "/v1/conversations/thread-cap-1/messages",
-        json={"user_id": str(user), "text": "hi", "capability": "cap-123"},
+        json={
+            "user_id": str(user),
+            "text": "hi",
+            "capability": "cap-123",
+            "files": [{"id": str(user), "name": "a.txt", "kind": "document", "text": "Hello"}],
+        },
     )
     assert response.status_code == 200
     assert seen["capability"] == "cap-123"
+    (file,) = seen["files"]  # type: ignore[misc]
+    assert (file["id"], file["text"], file["sheets"]) == (str(user), "Hello", [])
 
 
 async def test_open_a_thread_shows_its_messages_without_tool_traffic(api_client, db_session):
@@ -87,7 +94,7 @@ async def test_open_a_thread_shows_its_messages_without_tool_traffic(api_client,
         {"configurable": {"thread_id": "thread-history"}},
         {
             "messages": [
-                HumanMessage("Find fintech companies"),
+                HumanMessage("Find fintech companies", additional_kwargs={"files": ["list.csv"]}),
                 AIMessage("", tool_calls=[{"name": "search_companies", "args": {}, "id": "c1"}]),
                 ToolMessage("[...]", tool_call_id="c1"),
                 AIMessage("Here are three."),
@@ -100,8 +107,13 @@ async def test_open_a_thread_shows_its_messages_without_tool_traffic(api_client,
     )
     assert response.json() == {
         "items": [
-            {"role": "user", "text": "Find fintech companies", "cards": []},
-            {"role": "assistant", "text": "Here are three.", "cards": []},
+            {
+                "role": "user",
+                "text": "Find fintech companies",
+                "cards": [],
+                "files": ["list.csv"],
+            },
+            {"role": "assistant", "text": "Here are three.", "cards": [], "files": []},
         ]
     }
     stranger = await api_client.get(
