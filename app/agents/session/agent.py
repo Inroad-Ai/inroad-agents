@@ -92,6 +92,40 @@ def _squash(text: str) -> str:
     return re.sub(r" ([,.;:!?)])", r"\1", flat)
 
 
+# A quote may skip words with "...", but each part must be long enough to mean
+# something and near the one before it, so parts of two passages never make one quote.
+_SKIP = re.compile(r"\.{3,}|\u2026")
+MIN_PART_WORDS = 4
+MAX_SKIPPED_CHARS = 400
+
+
+def _quoted_on(quote: str, page: str) -> bool:
+    """`quote` is on `page`, both squashed. Models end a copied passage with their own
+    full stop, and shorten a long one with "..."; neither makes a true quote false."""
+    parts = [part.strip(" .,;:!?\"'-") for part in _SKIP.split(quote)]
+    parts = [part for part in parts if part]
+    if len(parts) < 2:
+        return bool(parts) and parts[0] in page
+    if any(len(part.split()) < MIN_PART_WORDS for part in parts):
+        return False
+    return _in_order(parts, page)
+
+
+def _in_order(parts: list[str], page: str) -> bool:
+    start = page.find(parts[0])
+    while start >= 0:
+        end = start + len(parts[0])
+        for part in parts[1:]:
+            at = page.find(part, end, end + MAX_SKIPPED_CHARS + len(part))
+            if at < 0:
+                break
+            end = at + len(part)
+        else:
+            return True
+        start = page.find(parts[0], start + 1)
+    return False
+
+
 def ground(findings: list[dict[str, Any]], pages: dict[str, str]) -> list[Finding]:
     """The findings whose page this session read and whose quote is on it; a person's
     quote must name them. Anything malformed is dropped, never repaired."""
@@ -103,7 +137,7 @@ def ground(findings: list[dict[str, Any]], pages: dict[str, str]) -> list[Findin
             continue
         text = pages.get(finding.url)
         quote = _squash(finding.quote)
-        if text is None or quote not in _squash(text):
+        if text is None or not _quoted_on(quote, _squash(text)):
             continue
         if finding.kind == "person" and not _has_words(quote, finding.name):
             continue
