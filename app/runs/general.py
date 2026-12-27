@@ -29,7 +29,8 @@ def _people_lines(people: MissionResult, drafts: MissionResult | None) -> list[s
     # Someone an earlier run found may be written to now.
     written = drafts.extra.get("written", 0) if drafts and not drafts.failed else 0
     if written:
-        lines.append(f"{_count(written, 'message', 'messages')} written. They wait for you.")
+        waiting = "It waits" if written == 1 else "They wait"
+        lines.append(f"{_count(written, 'message', 'messages')} written. {waiting} for you.")
     elif found and people.extra.get("with_email") == 0:
         lines.append(
             "None has a public email, so no message was written. Connect Hunter or Apollo and "

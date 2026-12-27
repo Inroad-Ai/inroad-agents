@@ -376,7 +376,7 @@ def test_the_summary_names_companies_people_and_drafts():
 def test_a_message_written_is_told_even_when_the_people_search_failed():
     line = _line({}, {"written": 1, "refused": 0}, failed=True)
 
-    assert "did not finish" in line and "1 message written" in line
+    assert "did not finish" in line and "1 message written. It waits for you." in line
 
 
 def test_people_without_an_email_come_with_what_to_do_about_it():
