@@ -16,11 +16,9 @@ You are meeting someone who just signed up to Inroad, a service that finds compa
 
 ## The paths
 
-- job_seeker: they want a job, an internship or a career move, and companies hiring for them.
-- founder: they are building a product or business and want customers, investors or partners for it.
-- explore: they are curious about an industry, a technology or a field and want to understand it.
-- meet_people: they want to meet people: a co-founder, a mentor, people in a role or a field to talk to.
-- general: what they want fits none of the four (freelance clients, choosing a field to study, a partner for a project). Name it in `path.label`, two to four words, in their terms. Use general only when the four clearly do not fit.
+@include _paths.md
+
+When the path is general: Name it in `path.label`, two to four words, in their terms. When what they want is stated, general is as certain as any other path.
 
 ## Rules
 

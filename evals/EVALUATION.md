@@ -59,3 +59,16 @@ cd inroad-api && PYTHONPATH=. .venv/bin/python ../inroad-agents/evals/live/scena
 ```
 
 It creates new users each time, prints a summary, and writes `evals/reports/scenarios-<time>.json`.
+
+## Choosing the path from the first questions
+
+35 invented people (`evals/intake/personas.json`), three runs each on `gemini-3.5-flash-lite`. Eight of them want something outside the four journeys.
+
+| | Right path | Wrong path | Unsure, right one offered |
+|---|---|---|---|
+| Before | 91 of 105 | 8 | 6 |
+| After (one shared definition, `app/prompts/_paths.md`) | 103 of 105 | 0 | 2 |
+
+Before, a pilot partner, a first hire and a business for sale were all taken for finding customers. 15 goals written after the prompt was finished, tried twice each, gave 30 of 30 on the first questions and 30 of 30 on the recommender (`gpt-6-luna`).
+
+`evals/intake/bench.py --runs 3` runs it again; the command is at the top of the file.
