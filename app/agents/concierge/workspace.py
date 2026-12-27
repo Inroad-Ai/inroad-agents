@@ -89,10 +89,17 @@ def _host(address: str) -> str | None:
     return host if _HOST.fullmatch(host) else None
 
 
+def _written_in(domain: str, texts: list[str]) -> bool:
+    """The domain, or a page under it, is in these texts; part of a longer one is not."""
+    whole = re.compile(rf"(?<![\w-]){re.escape(domain)}(?![\w-]|\.\w)", re.IGNORECASE)
+    return any(whole.search(text) for text in texts)
+
+
 def workspace_tools(
     d: TurnDeps,
     ask_approval: Callable[[str, dict[str, Any], str, str], Awaitable[str]],
     goal_for: Callable[[str | None], str | None],
+    read: list[str],
 ) -> list[Callable[..., Awaitable[str]]]:
     # What this turn has seen of each goal, by kind and id.
     known: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -400,6 +407,12 @@ def workspace_tools(
             # Saving again would clear the fit and role it already has.
             if any(c["domain"] == domain for c in saved):
                 continue
+            # Models remember addresses, and remember them wrong.
+            if not _written_in(domain, read) and not await d.tools.sourcing.company(domain):
+                return (
+                    f"{domain} is in nothing you read this turn, so it may be the wrong site. "
+                    "Use web_search for the company's official website, then save that one."
+                )
             url = company.role_url.strip()
             matches[domain] = {
                 "domain": domain,

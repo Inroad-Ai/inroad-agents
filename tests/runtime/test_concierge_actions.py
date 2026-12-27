@@ -264,7 +264,7 @@ async def test_a_waiting_draft_is_shown_as_stored_and_not_rewritten_by_not_now(a
 
 
 async def test_companies_are_saved_to_the_goal_but_never_over_a_saved_one(ask):
-    a = ask()
+    a = ask(said="Save new.example and acme.example")
     await a.call(
         "propose_save_companies",
         companies=[
@@ -349,3 +349,38 @@ async def test_a_name_is_not_confused_with_a_match_elsewhere(ask):
 
     assert len(out["people"]) == 2
     assert "ask_first" not in out
+
+
+async def test_a_company_is_saved_only_under_an_address_that_was_seen(ask):
+    """Live, Ask saved a hospital under an address it remembered and had read nowhere."""
+    a = ask(said="Save the York trust")
+    a.tools.sourcing.company = AsyncMock(return_value=None)
+    york = [{"domain": "yorkhospitals.example"}]
+
+    refused = await a.call("propose_save_companies", companies=york)
+    assert "web_search" in refused and not await a.cards()
+
+    found = {"url": "https://careers.yorkhospitals.example/icu", "title": "ICU nurse"}
+    a.tools.sourcing.web_search = AsyncMock(return_value={"results": [found]})
+    await a.call("web_search", query="York hospital official site")
+    await a.call("propose_save_companies", companies=york)
+
+    assert "yorkhospitals.example" in (await a.cards())[0]["detail"]
+
+
+async def test_part_of_an_address_that_was_seen_is_not_that_address(ask):
+    a = ask(said="Save newyork.example.evil and york.example.evil")
+    a.tools.sourcing.company = AsyncMock(return_value=None)
+
+    await a.call("propose_save_companies", companies=[{"domain": "york.example"}])
+
+    assert not await a.cards()
+
+
+async def test_a_company_our_own_data_holds_can_be_saved(ask):
+    a = ask()
+    a.tools.sourcing.company = AsyncMock(return_value={"domain": "held.example"})
+
+    await a.call("propose_save_companies", companies=[{"domain": "held.example"}])
+
+    assert "held.example" in (await a.cards())[0]["detail"]

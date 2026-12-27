@@ -199,6 +199,7 @@ async def run_ask(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
         emitter=emitter,
         focus_goal_id=goal["id"],
         viewing=viewing,
+        said=case["question"],
     )
     graph = build_graph(
         build_chat_model(platform_choice(AgentRole.CONCIERGE)),

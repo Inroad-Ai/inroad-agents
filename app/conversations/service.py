@@ -167,6 +167,7 @@ async def _run_turn(
                 emitter=emitter,
                 focus_goal_id=focus_goal_id,
                 viewing=viewing,
+                said=text,
             )
             graph = build_graph(
                 build_chat_model(choice),
