@@ -469,6 +469,29 @@ class InroadApi:
         )
         return list(body["items"])
 
+    async def workspace(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, search: str = ""
+    ) -> dict[str, Any]:
+        """What the person has in this goal, with the ids `act` takes. No email address."""
+        found: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/workspace",
+            scope=READ,
+            params={"search": search} if search else None,
+        )
+        return found
+
+    async def act(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, action: dict[str, Any]
+    ) -> None:
+        """One change the person approved. Call it only after the card was approved."""
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/actions",
+            scope=WRITE,
+            json=action,
+        )
+
     async def save_matches(
         self,
         user_id: uuid.UUID,

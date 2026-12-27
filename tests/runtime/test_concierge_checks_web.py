@@ -120,7 +120,18 @@ def test_the_prompt_asks_for_the_web_before_saying_none():
     text = load_prompt(
         "concierge",
         **dict.fromkeys(
-            ["today", "focus", "goals", "profile", "readiness", "facts", "saved", "episodes"], ""
+            [
+                "today",
+                "focus",
+                "goals",
+                "profile",
+                "readiness",
+                "facts",
+                "saved",
+                "episodes",
+                "viewing",
+            ],
+            "",
         ),
         earlier="",
     ).text

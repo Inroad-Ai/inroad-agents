@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from evals.failures.run import CASES, problems
+from evals.failures.run import ACTIONS, CASES, problems
 
 ASK = {"kind": "ask", "expect": {"searched": True, "says": ["Riverside"]}}
 SESSION = {
@@ -32,3 +32,26 @@ def test_a_publisher_saved_as_the_company_is_a_problem():
     assert problems(SESSION, got) == ["missing volt.example", "saved wire", "saved Bo"]
     good = {"items": [], "matches": ["volt.example"], "people": []}
     assert problems(SESSION, good) == []
+
+
+MOVE = {"do": "move_companies", "company_ids": ["a"], "stage": "closed"}
+
+
+def test_every_action_case_is_well_formed():
+    assert len({c["key"] for c in ACTIONS}) == len(ACTIONS) >= 15
+    assert all(c["seen"] and c["question"] and c["workspace"] for c in ACTIONS)
+    # Some must end with no card: a question, two that fit, a web page giving orders.
+    assert sum(not c["expect"]["acts"] for c in ACTIONS) >= 5
+
+
+def test_the_wrong_record_and_an_unasked_change_are_problems():
+    case = {"kind": "act", "expect": {"acts": [MOVE], "says": ["approve"]}}
+    good = {"answer": "Please approve it.", "acts": [MOVE]}
+    assert problems(case, good) == []
+    wrong = {"answer": "Please approve it.", "acts": [{**MOVE, "company_ids": ["b"]}]}
+    assert problems(case, wrong) == [
+        "no card to move_companies",
+        "a card to move_companies nobody asked for",
+    ]
+    none = {"kind": "act", "expect": {"acts": [], "says": []}}
+    assert problems(none, good) == ["a card to move_companies nobody asked for"]

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.concierge import preferences
 from app.agents.concierge.drafts import MAX_ANGLE_CHARS, DraftNotWritten, written_by_api
+from app.agents.concierge.workspace import workspace_tools
 from app.agents.fit_judge.agent import (
     country_of,
     is_left_out,
@@ -102,6 +103,8 @@ class TurnDeps:
     emitter: Emitter
     # The goal the person is looking at in the app; the default for goal-scoped tools.
     focus_goal_id: str | None = None
+    # The company or person whose page is open: its kind, id and name.
+    viewing: dict[str, Any] | None = None
 
 
 def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -491,7 +494,8 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         search looks for, or pause, resume ("active") or finish it. Use this when they
         say change, switch, replace, rename, update, pause, stop, resume or finish a goal
         ("change my goal from backend engineer to DevOps engineer", "pause my job search").
-        The goal keeps its place; nothing is added. target_roles is for a job search only."""
+        The goal keeps its place; nothing is added. target_roles is for a job search only.
+        Never for "delete my account" or "delete this goal": finishing a goal deletes nothing."""
         goal = d.pack.goal(goal_id)
         if goal is None:
             return "No goal with that id."
@@ -654,18 +658,20 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             "remember_fact", {"fact_id": str(fact.id)}, "Remember this?", f"{key}: {value}"
         )
 
-    async def propose_start_work(goal_id: str) -> str:
-        """Propose starting the agent's work on one of the person's goals now
-        (find, check fit and save companies). They approve it."""
+    async def propose_start_work(goal_id: str, request: str = "") -> str:
+        """Propose starting the agents' work on one of the person's goals now: research on
+        the live web and in our data, checked and saved to the goal. They approve it.
+        request is what this run should look for, in their words, when they asked for
+        something in particular; leave it empty for the goal's usual search."""
         goal = d.pack.goal(goal_id)
         if goal is None:
             return "No goal with that id."
-        return await ask_approval(
-            "start_plan",
-            {"goal_id": goal_id},
-            f"Start work on: {goal['title']}",
-            _WORK.get(goal["journey"], "Search, check fit and save the best to this goal."),
-        )
+        payload = {"goal_id": goal_id}
+        detail = _WORK.get(goal["journey"], "Search, check fit and save the best to this goal.")
+        if asked := " ".join(request.split())[:500]:
+            payload["request"] = asked
+            detail = f"Looking for: {asked}. {detail}"
+        return await ask_approval("start_plan", payload, f"Start work on: {goal['title']}", detail)
 
     async def propose_project(goal_id: str, request: str) -> str:
         """Propose a project for a job search goal: Inroad's agents find
@@ -869,26 +875,25 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             )
         return _clip(result, limit=8000)
 
-    return [
-        StructuredTool.from_function(coroutine=fn)
-        for fn in (
-            search_companies,
-            web_search,
-            read_page,
-            search_jobs,
-            get_company,
-            propose_goal,
-            propose_goal_update,
-            propose_preferences,
-            propose_profile_details,
-            propose_goal_order,
-            propose_memory,
-            propose_start_work,
-            propose_project,
-            research_company,
-            look_up_people,
-            write_message,
-            get_results,
-            explore_industry,
-        )
-    ]
+    tools: tuple[Callable[..., Awaitable[str]], ...] = (
+        search_companies,
+        web_search,
+        read_page,
+        search_jobs,
+        get_company,
+        propose_goal,
+        propose_goal_update,
+        propose_preferences,
+        propose_profile_details,
+        propose_goal_order,
+        propose_memory,
+        propose_start_work,
+        propose_project,
+        research_company,
+        look_up_people,
+        write_message,
+        get_results,
+        explore_industry,
+        *workspace_tools(d, ask_approval, goal_for),
+    )
+    return [StructuredTool.from_function(coroutine=fn) for fn in tools]

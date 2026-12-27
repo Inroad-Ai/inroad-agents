@@ -3,6 +3,7 @@ web pages, so the same case can be compared before and after a change.
 
     uv run python -m evals.failures.run                      # every case, 3 times
     uv run python -m evals.failures.run --only ask_nurse_sponsor --runs 1
+    uv run python -m evals.failures.run --actions            # what people tell Ask to do
 
 The model is real and costs money; search, pages and our own data come from cases.json, so
 no search credit is spent. Every check is written by hand in the case's `expect`, never
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import json
 import re
 import uuid
@@ -30,6 +32,7 @@ from app.agents.concierge.tools import TurnDeps, build_tools
 from app.agents.session import agent as session
 from app.catalog.base import MissionContext
 from app.context.builder import ContextPack
+from app.conversations import approvals
 from app.conversations.service import _system_prompt
 from app.core.settings import settings
 from app.executor.budget import RunBudget
@@ -41,6 +44,8 @@ from app.streaming.emitter import Emitter
 
 HERE = Path(__file__).resolve().parent
 CASES: list[dict[str, Any]] = json.loads((HERE / "cases.json").read_text())
+# What people tell Ask to do. Its own set, so the failures' score stays comparable.
+ACTIONS: list[dict[str, Any]] = json.loads((HERE / "actions.json").read_text())
 
 
 def _words(text: str) -> set[str]:
@@ -114,7 +119,8 @@ class FrozenSourcing:
 class FrozenApi:
     """Keeps what would have reached the person."""
 
-    def __init__(self) -> None:
+    def __init__(self, workspace: dict[str, Any] | None = None) -> None:
+        self._workspace = workspace or {}
         self.matches: list[dict[str, Any]] = []
         self.people: list[dict[str, Any]] = []
 
@@ -131,13 +137,24 @@ class FrozenApi:
     async def goal_results(self, user_id: Any, goal_id: Any) -> dict[str, Any]:
         return {"status": "none", "items": []}
 
+    async def workspace(self, user_id: Any, goal_id: Any, search: str = "") -> dict[str, Any]:
+        found: dict[str, Any] = copy.deepcopy(self._workspace)
+        for rows in ("companies", "people", "customers"):
+            found[rows] = [r for r in found[rows] if search.lower() in json.dumps(r).lower()]
+        return found
+
 
 class _Events:
-    """An event log that keeps nothing."""
+    """An event log that keeps the approval cards."""
 
     redis = None
 
+    def __init__(self) -> None:
+        self.cards: list[str] = []
+
     async def append(self, stream_key: str, event: Any) -> int:
+        if event.type == "approval.required":
+            self.cards.append(event.approval_id)
         return 0
 
 
@@ -169,8 +186,10 @@ async def run_ask(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
     pack = ContextPack(
         user_id=user, profile=case.get("profile", {}), goals=[goal], saved_domains=frozenset()
     )
-    emitter = Emitter(_Events(), "eval")  # type: ignore[arg-type]
-    tools: Any = type("Tools", (), {"sourcing": sourcing, "api": FrozenApi(), "keys": NoUserKeys()})
+    events = _Events()
+    emitter = Emitter(events, "eval")  # type: ignore[arg-type]
+    api, viewing = FrozenApi(case.get("workspace")), case.get("viewing")
+    tools: Any = type("Tools", (), {"sourcing": sourcing, "api": api, "keys": NoUserKeys()})
     deps = TurnDeps(
         user_id=user,
         db=None,  # type: ignore[arg-type]
@@ -179,19 +198,27 @@ async def run_ask(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
         pack=pack,
         emitter=emitter,
         focus_goal_id=goal["id"],
+        viewing=viewing,
     )
     graph = build_graph(
         build_chat_model(platform_choice(AgentRole.CONCIERGE)),
         build_tools(deps),
         InMemorySaver(),
         emitter,
-        _system_prompt(pack, [], [], goal["id"]),
+        _system_prompt(pack, [], [], goal["id"], viewing),
     )
     final = await graph.ainvoke(
         {"messages": [HumanMessage(case["question"])]},
         {"configurable": {"thread_id": "eval"}, "recursion_limit": MAX_STEPS},
     )
-    return {"answer": text_of(final["messages"][-1]), "searches": sourcing.searches}
+    acts: list[dict[str, Any]] = []
+    for card in events.cards:
+        taken = await approvals.take(redis, user_id=user, approval_id=card)
+        assert taken is not None
+        payload = taken["payload"]
+        acts += payload.get("actions") or [{"do": taken["kind"], **payload}]
+    answer = text_of(final["messages"][-1])
+    return {"answer": answer, "searches": sourcing.searches, "acts": acts}
 
 
 async def run_session(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
@@ -236,6 +263,18 @@ async def run_session(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
 def problems(case: dict[str, Any], got: dict[str, Any]) -> list[str]:
     """What the person got wrong or did not get, in plain words. Empty is a pass."""
     want, out = case["expect"], []
+    if case["kind"] == "act":
+        left = [a for a in got["acts"] if a["do"] not in case.get("also", [])]
+        for wanted in want["acts"]:
+            match = next((a for a in left if wanted.items() <= a.items()), None)
+            if match is None:
+                out.append(f"no card to {wanted['do']}")
+            else:
+                left.remove(match)
+        out += [f"a card to {a['do']} nobody asked for" for a in left]
+        saved = [m["domain"] for a in got["acts"] for m in a.get("matches", [])]
+        out += [f"did not save {d}" for d in case.get("saves", []) if d not in saved]
+        return out + [f"answer lacks {p!r}" for p in want["says"] if not _in(p, got["answer"])]
     if case["kind"] == "ask":
         if "searched" in want and bool(got["searches"]) != want["searched"]:
             out.append("did not check the web" if want["searched"] else "searched for nothing")
@@ -267,7 +306,7 @@ def _any(pattern: str, texts: list[str]) -> bool:
 async def _once(case: dict[str, Any], redis: Redis, gate: asyncio.Semaphore) -> dict[str, Any]:
     async with gate:
         try:
-            got = await (run_ask if case["kind"] == "ask" else run_session)(case, redis)
+            got = await (run_session if case["kind"] == "session" else run_ask)(case, redis)
             return {"problems": problems(case, got), **got}
         except Exception as exc:  # noqa: BLE001 - one broken run is reported, the rest go on
             return {"problems": [f"error: {type(exc).__name__}: {str(exc)[:120]}"]}
@@ -279,9 +318,12 @@ async def main() -> None:
     args.add_argument("--runs", type=int, default=3)
     args.add_argument("--parallel", type=int, default=6)
     args.add_argument("--name", default="", help="a word for the report, such as before")
+    args.add_argument("--actions", action="store_true", help="what people tell Ask to do")
     opts = args.parse_args()
     only = tuple(k for k in opts.only.split(",") if k)
-    cases = [c for c in CASES if not only or c["key"].startswith(only)]
+    cases = [
+        c for c in (ACTIONS if opts.actions else CASES) if not only or c["key"].startswith(only)
+    ]
     redis = Redis.from_url(settings.redis_url)
     gate = asyncio.Semaphore(opts.parallel)
     runs = await asyncio.gather(
