@@ -73,9 +73,29 @@ def _what_is_wrong(exc: ValidationError) -> str:
     return f"That call was not valid, so nothing ran. Fix it and call again. {'; '.join(problems)}"
 
 
+# Results that only say back what the model wrote: nothing in them was read.
+_OWN_WORDS = ("show_", "propose_", "write_")
+
+
+def _read_so_far(messages: Sequence[BaseMessage]) -> list[str]:
+    """What the person and the tools said in this chat, never the model's own words."""
+    return [
+        text_of(m)
+        for m in messages
+        if isinstance(m, HumanMessage)
+        or (isinstance(m, ToolMessage) and not (m.name or "").startswith(_OWN_WORDS))
+    ]
+
+
 def build_graph(
-    model: BaseChatModel, tools: list[BaseTool], checkpointer: Any, emitter: Emitter, system: str
+    model: BaseChatModel,
+    tools: list[BaseTool],
+    checkpointer: Any,
+    emitter: Emitter,
+    system: str,
+    seen: list[str] | None = None,
 ) -> Any:
+    """`seen`, when given, is kept filled with what this chat has read, for its tools."""
     tool_map = {t.name: t for t in tools}
     bound = model.bind_tools(tools)
 
@@ -94,6 +114,8 @@ def build_graph(
 
     async def run_tools(state: MessagesState) -> dict[str, Any]:
         last = state["messages"][-1]
+        if seen is not None:
+            seen[:] = _read_so_far(state["messages"])
         results = []
         for call in getattr(last, "tool_calls", []):
             tool = tool_map.get(call["name"])

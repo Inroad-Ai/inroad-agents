@@ -86,7 +86,7 @@ def _bare(cell: str) -> str:
     return text
 
 
-def _numbers(cells: list[Any]) -> tuple[list[float | None], list[str]]:
+def read_numbers(cells: list[Any]) -> tuple[list[float | None], list[str]]:
     """Every cell of one column as a number, and what to say about the column. A column is
     read one way throughout: 1.000 is a thousand only where commas mark the decimals."""
     texts = [_bare(c) for c in cells if isinstance(c, str)]
@@ -143,10 +143,11 @@ def _dates(cells: list[Any], *, loose: bool = False) -> tuple[list[date | None],
                 return date(year if year > 99 else 2000 + year, month, day)
             except ValueError:
                 return None
-        try:
-            return datetime.fromisoformat(text).date() if len(text) >= 10 else None
-        except ValueError:
-            pass
+        if re.match(r"\d{4}-\d\d-\d\d", text):
+            try:
+                return datetime.fromisoformat(text).date()
+            except ValueError:
+                return None
         for form in _WRITTEN + (_MONTHS_ONLY if loose else ()):
             try:
                 return datetime.strptime(text, form).date()  # noqa: DTZ007 - a day, not a moment
@@ -200,7 +201,7 @@ class _Sheet:
 
     def numbers(self, at: int) -> list[float | None]:
         cells = self.cells(at)
-        found, notes = _numbers(cells)
+        found, notes = read_numbers(cells)
         name = self.columns[at]
         if not any(n is not None for n in found):
             raise SheetProblem(f"{name} has no numbers in it. Pick another column.")
@@ -242,8 +243,8 @@ def _passes(sheet: _Sheet, rule: Filter) -> list[bool]:
         wanted = _fold(rule.value)
         if rule.test == "contains":
             return [not _is_empty(c) and wanted in _fold(c) for c in cells]
-        number = _numbers([rule.value])[0][0]
-        figures = _numbers(cells)[0] if number is not None else [None] * len(cells)
+        number = read_numbers([rule.value])[0][0]
+        figures = read_numbers(cells)[0] if number is not None else [None] * len(cells)
         same = [
             (not _is_empty(c) and _fold(c) == wanted) or (n is not None and n == number)
             for c, n in zip(cells, figures, strict=True)
@@ -256,7 +257,7 @@ def _passes(sheet: _Sheet, rule: Filter) -> list[bool]:
         if limit is None:
             raise SheetProblem(f"{rule.value!r} is not a date. Write it as YYYY-MM-DD.")
     else:
-        limit, found = _numbers([rule.value])[0][0], list(sheet.numbers(at))
+        limit, found = read_numbers([rule.value])[0][0], list(sheet.numbers(at))
         if limit is None:
             raise SheetProblem(f"{rule.value!r} is not a number.")
     compare = _COMPARE[rule.test]
@@ -301,7 +302,7 @@ def _list_rows(sheet: _Sheet, request: Request) -> Result:
 def _sort_keys(cells: list[Any]) -> list[Any]:
     """Numbers sort as numbers and dates as dates where most of the column is one."""
     filled = sum(not _is_empty(c) for c in cells)
-    for found in (_numbers(cells)[0], _dates(cells)[0]):
+    for found in (read_numbers(cells)[0], _dates(cells)[0]):
         if sum(v is not None for v in found) * 2 > filled:
             return list(found)
     return [None if _is_empty(c) else _fold(c) for c in cells]
@@ -414,18 +415,28 @@ def _grouped(sheet: _Sheet, request: Request) -> Result:
 
 
 _SEEN = re.compile(
-    r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(k|m|bn|b|million|billion)?\b", re.I
+    r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\d)"
+    r"(?:\s?(k|m|bn|b|million|billion)(?![a-z]))?",
+    re.IGNORECASE,
 )
 _SCALE = {"k": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
 
 
-def numbers_of(text: str) -> set[float]:
-    """The figures written in a text, by value: 1,200 and $1200.00 are the same. A shortened
-    one counts both ways, since 3.4m may be charted as 3.4 or 3400000."""
-    found: set[float] = set()
+def _figures(text: str) -> list[set[float]]:
+    """Each figure written in a text, by value: 1,200 and $1200.00 are the same. A shortened
+    one has two values, since 3.4m may be written as 3.4 or 3400000."""
+    found = []
     for match in _SEEN.finditer(text):
         value = float(match[1].replace(",", ""))
-        found.add(value)
-        if match[2]:
-            found.add(round(value * _SCALE[match[2].lower()], 6))
+        scaled = round(value * _SCALE[match[2].lower()], 6) if match[2] else value
+        found.append({value, scaled})
     return found
+
+
+def numbers_of(text: str) -> set[float]:
+    return set().union(*_figures(text))
+
+
+def written_in(text: str, read: set[float]) -> bool:
+    """Whether every figure in a text is among those read."""
+    return all(values & read for values in _figures(text))

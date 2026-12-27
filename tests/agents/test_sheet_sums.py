@@ -118,3 +118,28 @@ def test_a_request_the_sheet_cannot_answer_says_what_to_change(request_, says):
 def test_numbers_in_text_are_compared_by_value():
     assert numbers_of("Raised $1,200 in 2025, up 12.5% to 3.4m") >= {1200, 2025, 12.5, 3.4}
     assert numbers_of("1200.0") == {1200}
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["2026-01", "Jan 2026", "January 2026", "Jan-26", "5 Jan 2026", "Jan 5, 2026", "05-Jan-26",
+     "2026-01-05 09:30:00", "2026-01-05T09:30:00", "05.01.26", "31/01/2026"],
+)  # fmt: skip
+def test_dates_are_read_however_they_are_written(written):
+    sheet = {"name": "S", "columns": ["When"], "rows": [[written]]}
+    assert _ask(sheet, group_by="When", by="month", how="count").rows == [["Jan 2026", 1]]
+
+
+def test_a_year_column_is_in_order_and_days_are_too():
+    years = {"name": "S", "columns": ["Year", "N"], "rows": [[2025, 1], [2024, 9], [2025, 2]]}
+    assert _ask(years, group_by="Year", values=["N"]).rows == [["2024", 9], ["2025", 3]]
+    assert _ask(years, group_by="Year", by="year", values=["N"]).rows == [["2024", 9], ["2025", 3]]
+    days = {"name": "S", "columns": ["Day"], "rows": [["2026-01-06"], ["2026-01-05"], [None]]}
+    assert _ask(days, group_by="Day", how="count").rows == [
+        ["2026-01-05", 1], ["2026-01-06", 1], ["(empty)", 1],
+    ]  # fmt: skip
+
+
+def test_figures_inside_ids_are_not_figures():
+    assert numbers_of("id b77c") == set()
+    assert numbers_of("25kg and $3.4m") == {25, 3.4, 3_400_000}

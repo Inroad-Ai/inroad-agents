@@ -204,6 +204,7 @@ async def _run_turn(
                     files,
                     {f["id"] for f in attached or []},
                 ),
+                seen=deps.seen,
             )
             final = await graph.ainvoke(
                 {"messages": [HumanMessage(text, additional_kwargs=_names(attached or []))]},

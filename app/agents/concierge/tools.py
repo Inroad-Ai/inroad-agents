@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.concierge import preferences
 from app.agents.concierge.drafts import MAX_ANGLE_CHARS, DraftNotWritten, written_by_api
 from app.agents.concierge.files import file_tools
+from app.agents.concierge.visuals import visual_tools
 from app.agents.concierge.workspace import workspace_tools
 from app.agents.fit_judge.agent import (
     country_of,
@@ -120,6 +121,8 @@ class TurnDeps:
     thread_id: str = ""
     # The files attached in this chat, without what they hold.
     files: list[dict[str, Any]] = field(default_factory=list)
+    # What the person and the tools said in this chat so far; the graph keeps it filled.
+    seen: list[str] = field(default_factory=list)
 
 
 def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -344,7 +347,9 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return bool(web["tainted"]) and domain.lower().strip() not in trusted
 
     def saw_file(text: str) -> None:
-        """A file is outside text, but a company written in it is one the person brought."""
+        """A file is outside text, but a company written in it is one the person brought, so
+        it may be researched. Only text already in the file gets here, never the model's own
+        words, so an address cannot carry anything out."""
         web["tainted"] = 1
         read.append(text)
         trusted.update(domain.lower() for domain in _DOMAIN.findall(text))
@@ -924,6 +929,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         get_results,
         explore_industry,
         *workspace_tools(d, ask_approval, goal_for, read),
+        *visual_tools(d, saw_file),
         *(file_tools(d, saw_file) if d.files else ()),
     )
     return [StructuredTool.from_function(coroutine=fn) for fn in tools]

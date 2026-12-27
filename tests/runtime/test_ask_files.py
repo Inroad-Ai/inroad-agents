@@ -149,6 +149,17 @@ async def test_a_file_is_outside_text_but_its_companies_are_the_persons_own(ask)
     assert "Outside text was read" in refused
     allowed = await tools["research_company"].ainvoke({"domain": "harbour.example"})
     assert "no active goal" in allowed
+    # The words around an address are fixed by the file, so nothing can be added to it.
+    longer = await tools["research_company"].ainvoke({"domain": "rent-900.harbour.example"})
+    assert "Outside text was read" in longer
+
+
+async def test_a_word_the_model_looks_for_is_not_a_company_in_the_file(ask):
+    tools = await ask(LEASE)
+    await tools["read_file"].ainvoke({"file": "f1", "find": "made-up.example"})
+    await tools["read_file"].ainvoke({"file": "f1"})
+    refused = await tools["research_company"].ainvoke({"domain": "made-up.example"})
+    assert "Outside text was read" in refused
 
 
 @pytest.mark.parametrize(
