@@ -3,14 +3,15 @@ user's key, and no network call while building."""
 
 from __future__ import annotations
 
+import pytest
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
-from app.core.settings import settings
+from app.core.settings import Settings, settings
 from app.llm.factory import build_chat_model
-from app.llm.registry import ModelChoice
+from app.llm.registry import LLMNotConfigured, ModelChoice
 
 
 def _choice(provider: str, model: str = "m") -> ModelChoice:
@@ -18,15 +19,32 @@ def _choice(provider: str, model: str = "m") -> ModelChoice:
 
 
 def test_openai_builds_chat_openai_with_key():
-    model = build_chat_model(_choice("openai", "gpt-4o-mini"))
+    model = build_chat_model(_choice("openai", "gpt-6-luna"))
     assert isinstance(model, ChatOpenAI)
     assert model.openai_api_key.get_secret_value() == "k-1"  # type: ignore[union-attr]
+
+
+def test_openai_turns_reasoning_off():
+    model = build_chat_model(_choice("openai", "gpt-6-luna"))
+    assert model.reasoning_effort == "none"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("name", ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"])
+def test_openai_refuses_a_retired_model(name):
+    with pytest.raises(LLMNotConfigured):
+        build_chat_model(_choice("openai", name))
+
+
+def test_settings_refuse_a_retired_openai_platform_model():
+    with pytest.raises(ValidationError, match="OpenAI platform models"):
+        Settings(_env_file=None, platform_llm_provider="openai", platform_model_reader="gpt-4o")
 
 
 def test_modelscope_uses_openai_provider_with_base_url():
     model = build_chat_model(_choice("modelscope", "Qwen/Qwen3"))
     assert isinstance(model, ChatOpenAI)
     assert model.openai_api_base == settings.modelscope_base_url
+    assert model.reasoning_effort is None  # type: ignore[attr-defined]
 
 
 def test_gemini_maps_to_google_genai():

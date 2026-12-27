@@ -128,6 +128,9 @@ Prompts and LLM calls
   personal data in prompts beyond what the task requires. See ADR 0007.
 - Models are chosen per role (`AgentRole` in `app/llm/roles.py`); a user's own key wins over the
   platform default. Do not hardcode a provider or model in an agent.
+- OpenAI runs only models in `OPENAI_MODELS` (`app/core/settings.py`, today `gpt-6-luna`), with
+  `reasoning_effort="none"` set in `app/llm/factory.py`. OpenAI documents tool calls in Chat
+  Completions as needing it off, and it keeps cost and speed like the old models.
 
 Agents, plans and connectors
 - A sub-agent is a `SubAgent` (name, label, typed `brief_model`, `run`) registered in

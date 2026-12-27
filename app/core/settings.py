@@ -14,6 +14,10 @@ _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 LLMProvider = Literal["openai", "gemini", "groq", "modelscope"]
 
+# The only OpenAI models agents run, on the platform key or a user's own.
+# gpt-4o and gpt-4.1 shut down in the API on 14 January 2027.
+OPENAI_MODELS = frozenset({"gpt-6-luna"})
+
 
 class Settings(BaseSettings):
     # hide_input_in_errors: a validation error must never echo a secret.
@@ -46,7 +50,8 @@ class Settings(BaseSettings):
 
     # Platform models, used when a user has not assigned their own key to a role.
     platform_llm_provider: LLMProvider = "openai"
-    platform_llm_model: str = "gpt-4o-mini"
+    # With the openai provider, this and the per-role models must be in OPENAI_MODELS.
+    platform_llm_model: str = "gpt-6-luna"
     # Optional per-role platform models (same provider); empty uses platform_llm_model.
     platform_model_concierge: str = ""
     platform_model_planner: str = ""
@@ -65,6 +70,18 @@ class Settings(BaseSettings):
     intake_gemini_model: str = "gemini-3.5-flash-lite"
     # Research sessions use paid web search; the run budget (app/executor/budget.py) bounds them.
     research_sessions_enabled: bool = True
+
+    @model_validator(mode="after")
+    def _openai_models_are_supported(self) -> Settings:
+        if self.platform_llm_provider != "openai":
+            return self
+        models = [self.platform_llm_model] + [
+            getattr(self, f"platform_model_{role}")
+            for role in ("concierge", "planner", "writer", "reader")
+        ]
+        if any(model and model not in OPENAI_MODELS for model in models):
+            raise ValueError(f"OpenAI platform models must be one of {sorted(OPENAI_MODELS)}")
+        return self
 
     @model_validator(mode="after")
     def _service_auth_keys_parse(self) -> Settings:
