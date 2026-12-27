@@ -137,6 +137,17 @@ def test_all_failed_or_failed_save_is_a_failed_plan():
     assert outcome_of({"m1": ok, "m2": bad}, set()) == ("completed", None)
 
 
+def test_dead_sources_fail_the_plan_even_when_another_mission_worked():
+    from app.catalog.base import MissionResult
+    from app.runs.service import outcome_of
+
+    ok, bad = MissionResult(items=[], summary="ok"), MissionResult([], "x", failed=True)
+    results = {"m1": bad, "m2": bad, "m3": ok}
+
+    assert outcome_of(results, set(), {"m1", "m2"}) == ("failed", "source_failed")
+    assert outcome_of({**results, "m2": ok}, set(), {"m1", "m2"}) == ("completed", None)
+
+
 def test_saver_must_come_after_a_fit_judge():
     with pytest.raises(InvalidPlan):
         validate_plan(
@@ -390,3 +401,111 @@ def test_the_plan_ends_by_saying_what_it_actually_did(items, says):
         for m, n in items.items()
     }
     assert says in outcome_line(plan, results)
+
+
+class _SourceDown(FakeSourcing):
+    """The job index and the company index both fail to answer."""
+
+    async def search_jobs(self, **kwargs):
+        raise RuntimeError("sourcing is down")
+
+    async def search_companies(self, **kwargs):
+        raise RuntimeError("sourcing is down")
+
+
+class _CompaniesDown(FakeSourcing):
+    async def search_companies(self, **kwargs):
+        raise RuntimeError("sourcing is down")
+
+
+class _Empty(FakeSourcing):
+    async def search_jobs(self, **kwargs):
+        return []
+
+    async def search_companies(self, **kwargs):
+        return []
+
+
+async def _run_job_plan(db_session, log, sourcing):
+    from app.runs.service import SAVERS, outcome_line, outcome_of
+
+    user, goal_id = uuid.uuid4(), uuid.uuid4()
+    api = FakeApi(goal_id)
+    context = await api.context(user)
+    goal = context["goals"][0]
+    plan = validate_plan(default_plan(goal, context["profile"]))
+    row = await repository.create_plan(
+        db_session,
+        user_id=user,
+        goal_id=goal_id,
+        api_run_id=None,
+        trigger="test",
+        goal_intent_version=1,
+    )
+    ctx = MissionContext(
+        user_id=user,
+        goal=goal,
+        profile=context["profile"],
+        saved_domains=frozenset(),
+        sourcing=sourcing,
+        api=api,
+        plan_id=row.id,
+    )  # type: ignore[arg-type]
+    results = await run_plan(
+        db_session, plan_id=row.id, plan=plan, ctx=ctx, emitter=Emitter(log, f"plan:{row.id}")
+    )
+    saver_ids = {m.id for m in plan.missions if m.agent in SAVERS}
+    return (
+        results,
+        outcome_of(results, saver_ids, source_ids=_sources(plan)),
+        outcome_line(plan, results),
+        api,
+    )
+
+
+def _sources(plan):
+    return {m.id for m in plan.missions if m.agent.endswith("_scout")}
+
+
+async def test_a_dead_data_source_is_a_failed_run_not_an_empty_market(db_session, log):
+    results, outcome, line, api = await _run_job_plan(db_session, log, _SourceDown())
+
+    # The judge and the saver have nothing real to work on: they fail, not succeed empty.
+    assert results["m3"].failed and results["m4"].failed
+    assert api.saved == []
+    assert outcome == ("failed", "missions_failed")
+    assert "did not answer" in line and "Nothing in our data matched" not in line
+
+
+async def test_one_dead_source_still_judges_the_other_and_says_so(db_session, log):
+    results, outcome, line, api = await _run_job_plan(db_session, log, _CompaniesDown())
+
+    assert not results["m3"].failed and api.saved
+    assert outcome == ("completed", None)
+    assert "Saved" in line and "did not answer" in line
+
+
+async def test_a_search_that_answers_with_nothing_keeps_the_empty_wording(db_session, log):
+    results, outcome, line, api = await _run_job_plan(db_session, log, _Empty())
+
+    assert not any(r.failed for r in results.values())
+    assert outcome == ("completed", None)
+    assert line == "Nothing in our data matched this search."
+
+
+async def test_a_planner_failure_is_logged_with_its_cause(caplog, monkeypatch):
+    from langchain_core.exceptions import ModelRateLimitError
+
+    async def refuse(*args, **kwargs):
+        raise ModelRateLimitError("quota")
+
+    monkeypatch.setattr("app.planner.planner.resolve", refuse)
+    goal = {"id": "g", "journey": "founder", "title": "Customers", "intent": {}}
+
+    with caplog.at_level("WARNING"):
+        _, planned_by = await make_plan(uuid.uuid4(), goal, {}, NoUserKeys())
+
+    record = next(r for r in caplog.records if r.message == "planner.fallback")
+    assert planned_by == "playbook"
+    assert record.extra_fields["rate_limited"] is True  # type: ignore[attr-defined]
+    assert record.extra_fields["error_class"] == "ModelRateLimitError"  # type: ignore[attr-defined]

@@ -49,6 +49,9 @@ def country_of(place: dict[str, Any] | None) -> str | None:
     return home_country((place or {}).get("location"))
 
 
+# inroad-api's `match_fit._REMOTE`: many boards only say it in the location.
+_REMOTE = re.compile(r"\bremote\b|home[- ]based|work from home|\bwfh\b|distributed", re.I)
+
 NO_LOCATION = "Add your location to check the place"
 ELSEWHERE = "Outside your country, kept because nothing matched there"
 
@@ -72,7 +75,8 @@ def place_check(item: dict[str, Any], profile: dict[str, Any] | None) -> str:
         # Anywhere in the regions they chose (or at home); no region means anywhere.
         return "fits" if not country or country == home or in_regions(country, regions) else "no"
     workplace = item.get("workplace_type")
-    if "remote" in prefs and workplace == "remote":
+    remote = workplace == "remote" or any(_REMOTE.search(p) for p in item.get("locations") or [])
+    if "remote" in prefs and remote:
         # Remote from where the person works: any remote role when they gave no place.
         return "fits" if open_to(country, item.get("locations") or [], home) else "no"
     if not prefs & {"onsite", "hybrid"} or workplace == "remote":
@@ -99,6 +103,13 @@ _STAFF = re.compile(r"\b(staff|principal|head of|director|vp|vice president|chie
 _MANAGES = re.compile(
     r"\b(engineering|software|development|data|design|team)\s+manager\b|\bmanager,", re.I
 )
+
+
+def senior_level(title: str) -> str | None:
+    """ "staff" or "senior" when a title names a level above mid."""
+    if _STAFF.search(title):
+        return "staff"
+    return "senior" if _SENIOR.search(title) else None
 
 
 def level_fits(title: str, profile: dict[str, Any] | None) -> bool:

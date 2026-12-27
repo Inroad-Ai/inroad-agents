@@ -130,6 +130,18 @@ async def test_a_model_failure_means_no_sessions_not_a_failed_run(monkeypatch):
     assert await _propose(monkeypatch, RuntimeError("boom")) == []
 
 
+async def test_a_rate_limited_proposal_is_logged_as_rate_limited(monkeypatch, caplog):
+    from langchain_core.exceptions import ModelRateLimitError
+
+    with caplog.at_level("WARNING"):
+        assert await _propose(monkeypatch, ModelRateLimitError("quota")) == []
+
+    record = next(r for r in caplog.records if r.message == "sessions.propose_failed")
+    assert record.extra_fields["rate_limited"] is True  # type: ignore[attr-defined]
+    assert record.extra_fields["error_class"] == "ModelRateLimitError"  # type: ignore[attr-defined]
+    assert "quota" not in str(record.extra_fields)  # type: ignore[attr-defined]
+
+
 # --- a whole run -----------------------------------------------------------------
 
 

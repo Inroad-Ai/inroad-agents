@@ -18,6 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.concierge import preferences
 from app.agents.concierge.drafts import MAX_ANGLE_CHARS, DraftNotWritten, written_by_api
+from app.agents.fit_judge.agent import (
+    country_of,
+    is_left_out,
+    level_fits,
+    place_check,
+    senior_level,
+)
 from app.agents.industry_map import agent as industry_map
 from app.agents.outreach_writer import agent as outreach_writer
 from app.agents.session.agent import plain_url
@@ -118,6 +125,8 @@ def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+# The most sourcing returns for one job search.
+JOB_POOL = 500
 _EMPTY = {"hiring": False, "remote": False, "country": None}
 
 
@@ -137,6 +146,68 @@ async def _widening(
         widened.append(name)
         found = await search(current)
     return found, widened
+
+
+def _place(job: dict[str, Any], profile: dict[str, Any]) -> str | None:
+    """None when the person could not take this job where it is, else what to
+    tell them about that ("" for nothing). The rules Today's matches follow."""
+    if is_left_out(job, profile):
+        return None
+    prefs = set(profile.get("work_preference") or [])
+    # A known home and no stated preference: remote from there, or in that country.
+    if not prefs and country_of(profile):
+        prefs = {"remote", "onsite", "hybrid"}
+    if prefs == {"relocation"}:
+        without_moving = job.get("country") == country_of(profile)
+    else:
+        here = {**profile, "work_preference": sorted(prefs - {"relocation"})}
+        without_moving = place_check(job, here) in ("fits", "unknown")
+    if without_moving:
+        return ""
+    moving = {**profile, "work_preference": sorted(prefs)}
+    if "relocation" in prefs and place_check(job, moving) == "fits":
+        return "only if they offer relocation and a visa"
+    return None
+
+
+def _level(job: dict[str, Any], profile: dict[str, Any], asked: str) -> str | None:
+    """None when the job's level is not theirs, as Today judges it, else what to
+    tell them about it ("" for nothing). A level or manager role they searched
+    for by name is theirs to look at."""
+    targets = list(profile.get("target_roles") or [])
+    if not targets:
+        return ""
+    title = str(job.get("title") or "")
+    level = senior_level(title)
+    if level and level == senior_level(asked):
+        return ""
+    unknown = profile.get("experience_years") is None
+    # inroad-api drops a staff title when it knows no experience at all.
+    if level == "staff" and unknown:
+        return None
+    if not level_fits(title, {**profile, "target_roles": [*targets, asked]}):
+        return None
+    if level == "senior" and unknown:
+        return "senior role, and no work history on their profile to back it"
+    return ""
+
+
+def _note(job: dict[str, Any], profile: dict[str, Any], asked: str) -> str | None:
+    """None when this job is not for them, else its caveats."""
+    place, level = _place(job, profile), _level(job, profile, asked)
+    if place is None or level is None:
+        return None
+    return "; ".join(n for n in (place, level) if n)
+
+
+def _flag(job: dict[str, Any], profile: dict[str, Any], asked: str = "") -> str:
+    """For a job shown either way: say why it may not be for them."""
+    place, level = _place(job, profile), _level(job, profile, asked)
+    notes = (
+        "outside what they said they can take" if place is None else place,
+        "above or below their experience level" if level is None else level,
+    )
+    return "; ".join(n for n in notes if n)
 
 
 def _clip(result: dict[str, Any], limit: int = 6000) -> str:
@@ -284,15 +355,56 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
 
     async def search_jobs(role: str, country: str | None = None, remote_only: bool = False) -> str:
         """Search open job postings in Inroad's job index by role title (e.g.
-        "data scientist"). If nothing matches, the filters are dropped one at a
-        time and `widened` says which were dropped."""
+        "data scientist"). Results are limited to jobs the person can take from
+        where they are, at their level. Set country (two letters) only when they ask about jobs
+        in a particular country. If nothing matches, the filters are dropped one
+        at a time and `widened` says which were dropped."""
+        profile = d.pack.profile
+        home = country_of(profile)
+        wanted = (country or "").strip().upper() or None
+        wanted = "GB" if wanted == "UK" else wanted
+        # "Remote, in my country" means remote work open from there, which a
+        # posting's own country doesn't show.
+        if wanted == home and remote_only:
+            wanted = None
+        left_out: set[str] = set()
+
+        async def search(filters: dict[str, Any]) -> list[dict[str, Any]]:
+            if filters["country"]:
+                rows = await d.tools.sourcing.search_jobs(q=role, **filters, limit=10)
+                return [{**r, "note": _flag(r, profile, role)} for r in rows]
+            query = partial(d.tools.sourcing.search_jobs, q=role, remote=filters["remote"])
+            # Most of what matches gets filtered out, so read far; jobs at home
+            # first, since they can be older than everything that read reaches.
+            rows = await query(country=home, limit=JOB_POOL) if home else []
+            rows += await query(country=None, limit=JOB_POOL)
+            found: dict[str, dict[str, Any]] = {}
+            for row in rows:
+                note = _note(row, profile, role)
+                if note is None:
+                    left_out.add(row["source_url"])
+                else:
+                    found[row["source_url"]] = {**row, "note": note}
+            # Jobs with no caveat first.
+            return sorted(found.values(), key=lambda j: bool(j["note"]))[:10]
+
         async with d.emitter.tool("search_jobs", "Searching open roles", role) as progress:
-            filters = {"remote": remote_only, "country": country}
-            found, widened = await _widening(
-                lambda f: d.tools.sourcing.search_jobs(q=role, **f, limit=10), filters
+            filters = {"remote": remote_only, "country": wanted}
+            found, widened = await _widening(search, filters)
+            # On the step itself, so the person sees it whatever the model writes.
+            summary = f"Found {len(found)} open roles"
+            if left_out:
+                summary += f", left out {len(left_out)} that don't fit your location or level"
+            progress.done(summary, sources=len(found))
+        result: dict[str, Any] = {"widened": widened}
+        if left_out:
+            result["left_out"] = len(left_out)
+            result["say"] = (
+                "Tell them this many roles were found but left out because their location, "
+                "work preferences or experience level rule them out. Do not suggest those. If "
+                "nothing is listed, say that nothing open to them was found."
             )
-            progress.done(f"Found {len(found)} open roles", sources=len(found))
-        return _clip({"jobs": found, "widened": widened})
+        return _clip({**result, "jobs": found})
 
     async def get_company(domain: str) -> str:
         """Everything Inroad holds about one company by its domain: register
@@ -304,7 +416,10 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             progress.done(
                 "Found it" if record else "Nothing held for that domain", sources=1 if record else 0
             )
-        return json.dumps(record, default=str)[:6000] if record else "Nothing held for that domain."
+        if not record:
+            return "Nothing held for that domain."
+        jobs = [{**j, "note": _flag(j, d.pack.profile)} for j in record.get("open_jobs") or []]
+        return _clip({**record, "open_jobs": jobs} if jobs else record)
 
     async def propose_goal(
         journey: Literal["job_seeker", "founder", "meet_people", "explore", "general"],

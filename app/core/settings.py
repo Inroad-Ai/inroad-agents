@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     modelscope_api_key: SecretStr = SecretStr("")
     modelscope_base_url: str = "https://api-inference.modelscope.ai/v1"
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    # Onboarding intake runs on its own Gemini key and model, never a user's key, so its
+    # spend and quota are separate. Empty key: intake answers "fallback" and the web asks
+    # the two fixed questions.
+    intake_gemini_api_key: SecretStr = SecretStr("")
+    intake_gemini_model: str = "gemini-3.5-flash-lite"
     # Research sessions use paid web search; the run budget (app/executor/budget.py) bounds them.
     research_sessions_enabled: bool = True
 

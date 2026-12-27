@@ -197,7 +197,57 @@ async def test_only_a_company_on_its_own_pages_joins_the_pool(model):
     result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
 
     # A page on one site cannot vouch for another site's company.
-    assert web.pooled == [] and len(result.items) == 1
+    assert web.pooled == [] and api.saved == [] and result.items == []
+    assert result.extra["dropped"] == 1 and "1 dropped" in result.summary
+
+
+async def test_a_spoofed_company_domain_is_not_saved_to_the_goal(model):
+    ctx, web, api = _ctx("founder")
+    spoof = {**GOOD_COMPANY, "name": "Rival", "domain": "rival.example"}
+    model(_script([GOOD_COMPANY, spoof]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
+
+    assert [m["domain"] for m in api.saved] == ["voltgrid.example"]
+    assert [i["name"] for i in result.items] == ["Volt Grid"]
+    assert result.extra["dropped"] == 1
+
+
+async def test_a_person_needs_more_than_their_name_in_the_quote(model):
+    ctx, web, api = _ctx("meet_people")
+    # The quote names them, but nothing on the page ties them to the org or the title.
+    name_only = {
+        **GOOD_PERSON,
+        "name": "Ana Climate",
+        "org": "Elsewhere Inc",
+        "title": "Chief Wizard",
+        "quote": "Ana Climate founded",
+    }
+    model(_script([GOOD_PERSON, name_only]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    assert [p["org"] for p in api.people] == ["Volt Grid"]
+    assert result.extra["dropped"] == 1 and "1 dropped" in result.summary
+
+
+async def test_a_person_is_grounded_by_a_title_on_the_page(model):
+    ctx, web, api = _ctx("meet_people")
+    titled = {**GOOD_PERSON, "org": "Elsewhere Inc", "title": "hiring engineers"}
+    model(_script([titled]))
+
+    await session.AGENT.run(ctx, session.Brief(objective="Find climate founders"), [])
+
+    assert len(api.people) == 1
+
+
+def test_a_name_matches_whole_words_only():
+    pages = {"https://x.example/a": "Samsung hired Pat Lee as Founder at Acme. Sam Roe too."}
+    quote = "Samsung hired Pat Lee as Founder at Acme"
+    base = {"kind": "person", "quote": quote, "url": "https://x.example/a", "org": "Acme"}
+
+    assert session.ground([{**base, "name": "Sam"}], pages) == []
+    assert [f.name for f in session.ground([{**base, "name": "Pat Lee"}], pages)] == ["Pat Lee"]
 
 
 async def test_the_session_is_told_only_what_it_needs_of_the_profile(model, monkeypatch):
@@ -293,6 +343,30 @@ def test_a_true_quote_survives_how_the_page_text_was_split():
     kept = session.ground([finding, made_up], {"https://c.example/mdes": page})
 
     assert [f.quote for f in kept] == [finding["quote"]]
+
+
+def _kept(quote: str, page: str) -> bool:
+    url = "https://c.example/a"
+    finding = {"kind": "fact", "name": "New rules", "quote": quote, "url": url}
+    return bool(session.ground([finding], {url: page}))
+
+
+def test_a_true_quote_survives_an_added_full_stop():
+    page = "The new rules keep battery materials in the economy for longer and set targets."
+    assert _kept("The new rules keep battery materials in the economy for longer.", page)
+    assert not _kept("The new rules keep battery materials in landfill for longer.", page)
+
+
+def test_a_shortened_quote_needs_every_part_close_together_and_in_order():
+    first, second = "This is a 12-month contract role", "you will lead the vision pipeline"
+    page = f"{first} in our team. As an engineer, {second}."
+    assert _kept(f"{first}\u2026 {second}", page)
+    assert _kept(f"{first} ... {second}.", page)
+    assert not _kept(f"{second} ... {first}", page)
+    assert not _kept(f"{first} ... you will not travel at all", page)
+    assert not _kept(f"{first} ... pipeline", page)
+    assert not _kept(f"{first} ... {second}", f"{first}. {'Other text. ' * 60}{second}.")
+    assert _kept(f"{first} ... {second}", f"{first}. {'Other text. ' * 60}{page}")
 
 
 async def test_a_found_company_goes_to_the_pool_with_its_industry(model):

@@ -183,15 +183,22 @@ def outcome_line(plan: Any, results: dict[str, MissionResult]) -> str:
     )
     scouts = [m.id for m in plan.missions if m.agent.endswith("_scout")]
     found = len({i.get("domain") for s in scouts if s in results for i in results[s].items})
+    down = sum(1 for s in scouts if s in results and results[s].failed)
+    if scouts and down == len(scouts):
+        return (
+            "Our data source did not answer, so nothing could be concluded about the market "
+            "this time. Try again in a moment."
+        )
+    note = " One data source did not answer, so this may be incomplete." if down else ""
     if saved:
         noun = "company" if saved == 1 else "companies"
         return (
             f"Saved {saved} {noun} to your goal. They are being researched "
-            "and will show in Companies and Today."
+            f"and will show in Companies and Today.{note}"
         )
     if found:
-        return f"Found {found}, but none fit your goal well enough to save."
-    return "Nothing in our data matched this search."
+        return f"Found {found}, but none fit your goal well enough to save.{note}"
+    return f"Nothing in our data matched this search.{note}"
 
 
 # Grounded findings after which a review round is not worth another model call.
@@ -350,10 +357,16 @@ async def _open_search(
     return run_id
 
 
-def outcome_of(results: dict[str, MissionResult], saver_ids: set[str]) -> tuple[str, str | None]:
-    """A plan whose missions all failed, or whose save failed, did not work."""
+def outcome_of(
+    results: dict[str, MissionResult], saver_ids: set[str], source_ids: set[str] | None = None
+) -> tuple[str, str | None]:
+    """A plan whose missions all failed, whose data sources all failed, or whose save
+    failed, did not work."""
     if not results or all(r.failed for r in results.values()):
         return "failed", "missions_failed"
+    sources = [results[k] for k in source_ids or () if k in results]
+    if sources and all(r.failed for r in sources):
+        return "failed", "source_failed"
     if any(results[k].failed for k in saver_ids if k in results):
         return "failed", "save_failed"
     return "completed", None
@@ -459,7 +472,11 @@ async def execute(
                 keys=tools.keys,
                 past=past,
             )
-        status, error_code = outcome_of(results, {m.id for m in plan.missions if m.agent in SAVERS})
+        status, error_code = outcome_of(
+            results,
+            {m.id for m in plan.missions if m.agent in SAVERS},
+            {m.id for m in plan.missions if m.agent.endswith("_scout")},
+        )
         outcome = outcome_line(plan, results) + _session_line(plan, results)
         if budget.web_down:
             outcome += " Live web search was not available, so this run used our own data only."

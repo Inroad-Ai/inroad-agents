@@ -47,6 +47,12 @@ async def run_plan(
     async def one(mission: MissionSpec) -> None:
         agent = CATALOG[mission.agent]
         brief = agent.brief_model.model_validate(mission.brief)
+        if mission.after and all(results[dep].failed for dep in mission.after if dep in results):
+            # Nothing real came in: running on empty input would report success on no data.
+            results[mission.id] = MissionResult(
+                items=[], summary="An earlier step did not finish", failed=True
+            )
+            return
         inputs = [item for dep in mission.after for item in results[dep].items if dep in results]
         try:
             async with emitter.mission(mission.id, agent.name, agent.label) as progress:

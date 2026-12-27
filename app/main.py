@@ -24,6 +24,7 @@ from app.core.settings import settings
 from app.founder_brief.router import router as founder_brief_router
 from app.health.router import router as health_router
 from app.industry.router import router as industry_router
+from app.intake.router import router as intake_router
 from app.journey_recommendation.router import router as journey_recommendation_router
 from app.outreach.router import router as outreach_router
 from app.projects.router import router as projects_router
@@ -75,6 +76,7 @@ def create_app() -> FastAPI:
     app.include_router(founder_brief_router)
     app.include_router(industry_router)
     app.include_router(journey_recommendation_router)
+    app.include_router(intake_router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
