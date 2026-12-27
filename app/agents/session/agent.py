@@ -88,8 +88,9 @@ class Finding(BaseModel):
     title: str | None = Field(default=None, max_length=160)
     # For a company: its niche in a few words ("children's book publishing"), so search finds it.
     industry: str | None = Field(default=None, max_length=80)
-    # For a founder's goal: what the company is to the product being sold.
-    relation: Literal["customer", "competitor", "other"] | None = None
+    # What the company is to the goal: customer or competitor when it sells a product
+    # (founder), wanted or other when it is a goal of its own kind (general).
+    relation: Literal["customer", "competitor", "wanted", "other"] | None = None
 
 
 _SAME = str.maketrans(
@@ -353,9 +354,9 @@ class _Session:
                 self.report,
                 "report",
                 "Save findings, each with kind, name, quote, url, why and, for a company, "
-                "domain, industry (its niche in a few words) and, on a founder's goal, "
-                "relation; for a person, org, org_domain and title. done false saves them "
-                "and carries on; done true ends the session.",
+                "domain, industry (its niche in a few words) and, on a founder or general "
+                "goal, relation; for a person, org, org_domain and title. done false saves "
+                "them and carries on; done true ends the session.",
                 _Report,
             ),
         ]
@@ -432,16 +433,15 @@ def _match(finding: Finding) -> dict[str, Any]:
 async def _settle(session: _Session, kept: list[Finding]) -> list[Finding]:
     """Every company with its own website. One whose site is not found is still true and
     worth showing, so it stays as a fact: it is never saved under someone else's site.
-    On a founder's goal only customers are saved, so only theirs are looked up."""
-    founder = session.ctx.goal.get("journey") == "founder"
+    Only the sites of companies the goal keeps are looked up: each look-up is paid."""
+    journey = str(session.ctx.goal.get("journey") or "")
     sites: dict[str, str | None] = {}
     settled: list[Finding] = []
     for f in kept:
         if f.kind == "company":
             name = _squash(f.name)
             if name not in sites:
-                wanted = not founder or f.relation == "customer"
-                sites[name] = await session.own_site(f, look_up=wanted)
+                sites[name] = await session.own_site(f, look_up=_belongs(journey, f))
             site = sites[name]
             f = f.model_copy(update={"domain": site, "kind": "company" if site else "fact"})
         elif f.org_domain and not (f.org and named_for(f.org, f.org_domain)):
@@ -478,12 +478,21 @@ async def _pool(ctx: MissionContext, kept: list[Finding]) -> None:
         await ctx.sourcing.save_findings(pool)
 
 
-def _for_founder(kept: list[Finding]) -> list[Finding]:
-    """A founder's goal holds likely customers. A rival, or a company that only touches the
-    field, stays as something found out, not someone to sell to."""
+def _belongs(journey: str, f: Finding) -> bool:
+    """Whether a company is a result for the goal. A founder's goal holds likely customers
+    only. A goal of its own kind drops what the session itself says is not wanted."""
+    if journey == "founder":
+        return f.relation == "customer"
+    if journey == "general":
+        return f.relation not in ("competitor", "other")
+    return True
+
+
+def _for_goal(journey: str, kept: list[Finding]) -> list[Finding]:
+    """A company that does not belong on the goal stays as something found out."""
     return [
         f.model_copy(update={"kind": "fact"})
-        if f.kind == "company" and f.relation != "customer"
+        if f.kind == "company" and not _belongs(journey, f)
         else f
         for f in kept
     ]
@@ -531,8 +540,7 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     grounded, why = _ground(session.reported, session.pages)
     kept = await _settle(session, grounded)
     await _pool(ctx, kept)
-    if ctx.goal.get("journey") == "founder":
-        kept = _for_founder(kept)
+    kept = _for_goal(str(ctx.goal.get("journey") or ""), kept)
     saved = await _save(ctx, kept)
     dropped = why.total()
     if dropped:

@@ -540,6 +540,20 @@ async def test_only_a_customer_is_saved_to_a_founders_goal(model, relation):
     assert [f["kind"] for f in web.pooled] == ["company"]
 
 
+@pytest.mark.parametrize(
+    ("relation", "kind"), [("wanted", "company"), (None, "company"), ("other", "fact")]
+)
+async def test_a_goal_of_its_own_kind_saves_only_what_it_is_looking_for(model, relation, kind):
+    ctx, web, api = _ctx("general")
+    model(_script([{**GOOD_COMPANY, "relation": relation}]))
+
+    result = await session.AGENT.run(ctx, session.Brief(objective="Find battery buyers"), [])
+
+    assert [i["kind"] for i in result.items] == [kind]
+    assert [m["domain"] for m in api.saved] == (["voltgrid.example"] if kind == "company" else [])
+    assert [f["kind"] for f in web.pooled] == ["company"]
+
+
 class _Down(ScriptedModel):
     """Raises for a scripted step that is an error."""
 
