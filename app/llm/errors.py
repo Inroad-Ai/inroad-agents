@@ -21,8 +21,16 @@ def _status(exc: BaseException) -> int | None:
     return status if isinstance(status, int) else None
 
 
+# OpenAI also reports these inside a stream that began well, where there is no status.
+_LIMIT_CODES = {"rate_limit_exceeded", "insufficient_quota", "credit_balance_exhausted"}
+
+
 def rate_limited(exc: BaseException) -> bool:
-    return isinstance(exc, ModelRateLimitError) or _status(exc) == 429
+    return (
+        isinstance(exc, ModelRateLimitError)
+        or _status(exc) == 429
+        or getattr(exc, "code", None) in _LIMIT_CODES
+    )
 
 
 def key_rejected(exc: BaseException) -> bool:
