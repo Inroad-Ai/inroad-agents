@@ -423,7 +423,7 @@ class InroadApi:
     async def update_profile_details(
         self, user_id: uuid.UUID, changes: dict[str, Any]
     ) -> dict[str, Any]:
-        """Field, specialties, shifts or years the person approved in chat."""
+        """Profile details the person approved in chat."""
         result: dict[str, Any] = await self._json(
             "PATCH",
             f"/internal/v1/users/{user_id}/profile-details",
@@ -432,6 +432,28 @@ class InroadApi:
             idempotent=True,
         )
         return result
+
+    async def look_up_profile(self, user_id: uuid.UUID, url: str | None) -> dict[str, Any]:
+        """What inroad-api found about the person, starting a lookup when there is none.
+        With a url, that page is read too."""
+        result: dict[str, Any] = await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/profile-found",
+            scope=WRITE,
+            json={"url": url} if url else {},
+            # A pasted site is read with a few of its pages and any resume it links.
+            timeout=60.0 if url else None,
+        )
+        return result
+
+    async def accept_profile_details(self, user_id: uuid.UUID, ids: list[str]) -> None:
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/profile-found/decide",
+            scope=WRITE,
+            json={"accept": ids},
+            idempotent=True,
+        )
 
     async def request_research(
         self, user_id: uuid.UUID, goal_id: uuid.UUID | str, domains: list[str]

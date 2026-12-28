@@ -478,7 +478,10 @@ async def _carry_out(
         return "Saved your search preferences. Your job searches will use them."
     if kind == "update_profile_details":
         await connectors.api.update_profile_details(user_id, payload["changes"])
-        return "Saved to your profile. Your job searches will use it."
+        return "Saved to your profile."
+    if kind == "accept_found_details":
+        await connectors.api.accept_profile_details(user_id, payload["ids"])
+        return "Added to your profile."
     if kind == "workspace_change":
         return await make_changes(connectors.api, user_id, payload)
     if kind == "save_companies":
