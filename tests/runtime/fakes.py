@@ -69,6 +69,9 @@ class FakeApi:
         self.updated_goals: list[dict[str, Any]] = []
         self.updated_preferences: list[dict[str, Any]] = []
         self.updated_details: list[dict[str, Any]] = []
+        self.looked_up: list[str | None] = []
+        self.accepted_details: list[list[str]] = []
+        self.found: dict[str, Any] = {"status": "ready", "suggestions": []}
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
         return {
@@ -136,6 +139,13 @@ class FakeApi:
     ) -> dict[str, Any]:
         self.updated_details.append(changes)
         return changes
+
+    async def look_up_profile(self, user_id: uuid.UUID, url: str | None) -> dict[str, Any]:
+        self.looked_up.append(url)
+        return self.found
+
+    async def accept_profile_details(self, user_id: uuid.UUID, ids: list[str]) -> None:
+        self.accepted_details.append(ids)
 
     async def create_goal(
         self, user_id: uuid.UUID, *, journey: str, title: str, intent: dict[str, Any]
