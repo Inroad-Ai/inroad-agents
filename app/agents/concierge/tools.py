@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
 
@@ -19,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.concierge import preferences
 from app.agents.concierge.drafts import MAX_ANGLE_CHARS, DraftNotWritten, written_by_api
+from app.agents.concierge.files import file_tools
 from app.agents.concierge.profile_tools import profile_tools
+from app.agents.concierge.visuals import visual_tools
 from app.agents.concierge.workspace import workspace_tools
 from app.agents.fit_judge.agent import (
     country_of,
@@ -147,6 +150,12 @@ UNTRUSTED_DOMAIN = (
     "researched now. Ask them to confirm this company in a new message."
 )
 
+# Anyone running a page can read what a search asks for, so a person's contact details stay out.
+_CONTACT = re.compile(
+    r"[\w.+-]+@[\w-]+\.\w|(?:\+|\b0|\()\d[\d\s().-]{7,}\d|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b"
+)
+_DOMAIN = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
+
 # Live web in one chat turn: room for real research; each search and read is paid.
 WEB_SEARCHES_PER_TURN = 15
 WEB_READS_PER_TURN = 25
@@ -166,6 +175,11 @@ class TurnDeps:
     viewing: dict[str, Any] | None = None
     # What the person wrote this turn.
     said: str = ""
+    thread_id: str = ""
+    # The files attached in this chat, without what they hold.
+    files: list[dict[str, Any]] = field(default_factory=list)
+    # What the person and the tools said in this chat so far; the graph keeps it filled.
+    seen: list[str] = field(default_factory=list)
 
 
 def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -389,6 +403,14 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
     def untrusted(domain: str) -> bool:
         return bool(web["tainted"]) and domain.lower().strip() not in trusted
 
+    def saw_file(text: str) -> None:
+        """A file is outside text, but a company written in it is one the person brought, so
+        it may be researched. Only text already in the file gets here, never the model's own
+        words, so an address cannot carry anything out."""
+        web["tainted"] = 1
+        read.append(text)
+        trusted.update(domain.lower() for domain in _DOMAIN.findall(text))
+
     def outside_text_read() -> None:
         web["tainted"] = 1
 
@@ -399,6 +421,11 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         a page names that page's address."""
         if web["searches"] <= 0:
             return "This turn's web searches are used up. Answer from what you found."
+        if _CONTACT.search(query):
+            return (
+                "Never put an email address or phone number in a web search. Search again "
+                "without it, for the company or the subject."
+            )
         web["searches"] -= 1
         async with d.emitter.tool("web_search", "Searching the web", query) as progress:
             found = await d.tools.sourcing.web_search(query)
@@ -1011,5 +1038,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         get_results,
         explore_industry,
         *workspace_tools(d, ask_approval, goal_for, read),
+        *visual_tools(d, saw_file),
+        *(file_tools(d, saw_file) if d.files else ()),
     )
     return [StructuredTool.from_function(coroutine=fn) for fn in tools]

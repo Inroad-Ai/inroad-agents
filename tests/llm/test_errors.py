@@ -3,11 +3,17 @@ errors (Gemini) and HTTP status errors (OpenAI, Groq, ModelScope)."""
 
 from __future__ import annotations
 
+import httpx2
 import pytest
-from langchain_core.exceptions import ModelAuthenticationError, ModelRateLimitError
+from langchain_core.exceptions import (
+    ModelAuthenticationError,
+    ModelInvalidRequestError,
+    ModelRateLimitError,
+)
+from openai import APIError
 
 from app.conversations.service import error_code_for
-from app.llm.errors import key_rejected, rate_limited
+from app.llm.errors import key_rejected, rate_limited, request_refused
 
 
 class _StatusError(Exception):
@@ -31,3 +37,19 @@ def test_rejected_keys_are_read_the_same_for_every_provider(exc):
 def test_other_errors_are_neither():
     assert not rate_limited(ValueError()) and not key_rejected(_StatusError(500))
     assert error_code_for(ValueError()) == "turn_failed"
+
+
+def test_a_request_the_model_cannot_take_is_told_apart():
+    assert request_refused(_StatusError(400)) and request_refused(ModelInvalidRequestError("x"))
+    assert not request_refused(_StatusError(429)) and not request_refused(ValueError())
+
+
+def test_a_limit_reported_in_the_middle_of_an_answer_is_still_a_limit() -> None:
+    """OpenAI reports it inside the stream, where there is no HTTP status."""
+    request = httpx2.Request("POST", "https://api.openai.com/v1/responses")
+    for body in (
+        {"code": "credit_balance_exhausted", "type": "insufficient_quota"},
+        {"code": "rate_limit_exceeded", "type": "tokens"},
+    ):
+        assert rate_limited(APIError("no", request, body=body))
+    assert not rate_limited(APIError("no", request, body={"code": "server_error"}))

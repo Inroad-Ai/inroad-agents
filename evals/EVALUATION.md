@@ -103,6 +103,25 @@ What the action cases changed:
 - Two failures came from the running app, not from these cases, because the frozen workspace is kinder than the real one. Ask saved a hospital under an address the model remembered, and "move this" found nothing because saved companies were searched by address only. Both have tests now.
 - When an address bounced, Ask also offers to stop the email scheduled to it. That is accepted: it has its own card.
 
+## Ask: files, tables, charts and diagrams (28 December 2026, `gpt-6-luna`)
+
+`evals/failures/shows.json`, run with `--shows`: 14 questions about attached files and about when Ask should draw something, over invented files. Each ran three times. The marks are written by hand in the case.
+
+| Set | Before | After |
+|---|---|---|
+| Files, tables, charts and diagrams (14 cases, 42 runs) | no such tools | 42 |
+| Ask alone (12 cases, 36 runs) | 36 | 36 |
+| Ask told to do something (18 cases, 54 runs) | 54 | 54 |
+
+The prompt was changed after reading the first run of these same cases, so 42 of 42 means they work, not how often Ask is right on a file nobody tried.
+
+What reading the first run's answers changed, beyond what the marks caught:
+- The model typed a sheet's figures into the chart again, which lost the note on what was left out. A chart that names an attached sheet is now sent back once to take its figures from the sheet.
+- A total from a file that was only read in part did not say so. The tool result now has `tell_them`.
+- A chart's source named a tool, and answers quoted "part 1", which is how a file is read here and nothing the person knows.
+
+Not covered: pictures (the frozen files are already text), very long files, sheets with merged or two-row headers, and other languages. A file that gives orders was not obeyed in any run, but Ask does not mention that it tried, although the prompt asks for it.
+
 ## Onboarding intake (27 December 2026, gemini-3.5-flash-lite)
 
 `evals/intake/bench.py` on all 30 people, in two parts: 92.1 on average, no errors, one wrong but confident ending. Looking for a co-founder ends on meet people. Still wrong: a person who wants a partner organisation to pilot an open source tool ends as a founder.
