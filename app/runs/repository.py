@@ -242,6 +242,35 @@ async def latest_items(
     return list(payload.get("items", []))
 
 
+async def latest_findings(
+    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID, agent: str
+) -> list[dict[str, Any]]:
+    """What `agent` found in the goal's newest plan where it found anything, so an earlier
+    run's findings stay until a newer one has its own."""
+    found = (
+        select(Artifact.plan_id)
+        .join(Plan, Plan.id == Artifact.plan_id)
+        .where(
+            Artifact.user_id == user_id,
+            Plan.user_id == user_id,
+            Plan.goal_id == goal_id,
+            Artifact.produced_by == agent,
+            func.jsonb_array_length(Artifact.payload["items"]) > 0,
+        )
+        .order_by(Plan.created_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    payloads = await db.scalars(
+        select(Artifact.payload)
+        .where(
+            Artifact.user_id == user_id, Artifact.plan_id == found, Artifact.produced_by == agent
+        )
+        .order_by(Artifact.created_at)
+    )
+    return [item for payload in payloads for item in payload["items"]]
+
+
 async def latest_plan_at(
     db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
 ) -> datetime | None:

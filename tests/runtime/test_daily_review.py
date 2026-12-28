@@ -189,8 +189,8 @@ async def test_quiet_messages_become_follow_ups_to_approve_in_the_days_review_th
     assert "follow-up" in " ".join(notes)
 
 
-@pytest.mark.parametrize("journey", ["founder", "meet_people"])
-async def test_first_messages_to_approve_for_founder_and_meet_goals(db_session, redis, journey):
+@pytest.mark.parametrize("journey", ["founder", "meet_people", "general"])
+async def test_first_messages_to_approve_for_goals_outside_job_hunting(db_session, redis, journey):
     from app.agents.outreach_writer.agent import Written
     from app.conversations import approvals
     from app.conversations import repository as conversations_repository

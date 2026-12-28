@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agents.concierge.graph import MAX_STEPS, build_graph
 from app.agents.concierge.tools import TurnDeps, build_tools
+from app.agents.concierge.workspace import make_changes
 from app.connectors.base import ConnectorUnavailable
 from app.connectors.inroad_api.tools import SendRefused
 from app.context import builder
@@ -66,11 +67,12 @@ def _system_prompt(
     episodes: list[str],
     earlier: list[str] | None = None,
     focus_goal_id: str | None = None,
+    viewing: dict[str, Any] | None = None,
 ) -> str:
-    viewing = pack.goal(focus_goal_id) if focus_goal_id else None
+    goal = pack.goal(focus_goal_id) if focus_goal_id else None
     focus = (
-        f"{viewing.get('title')} (id {viewing['id']}, {viewing.get('journey')})"
-        if viewing
+        f"{goal.get('title')} (id {goal['id']}, {goal.get('journey')})"
+        if goal
         else "no goal in particular"
     )
     goals = [
@@ -84,6 +86,7 @@ def _system_prompt(
     return load_prompt(
         "concierge",
         focus=focus,
+        viewing=json.dumps(viewing) if viewing else "none in particular",
         goals=json.dumps(goals) or "none yet",
         profile=json.dumps(pack.profile) or "none yet",
         readiness=json.dumps(pack.readiness) if pack.readiness else "not measured",
@@ -105,6 +108,7 @@ async def run_turn(
     text: str,
     capability: str | None = None,
     goal_id: uuid.UUID | None = None,
+    viewing: dict[str, Any] | None = None,
 ) -> None:
     emitter = Emitter(state.event_log, stream_key(thread_id, turn_id))
     await emitter.emit(TurnStarted(turn_id=turn_id))
@@ -113,7 +117,14 @@ async def run_turn(
             await emitter.emit(ErrorEvent(code="thread_busy"))
             return
         messages = await _run_turn(
-            state, emitter, user_id, thread_id, text, capability, str(goal_id) if goal_id else None
+            state,
+            emitter,
+            user_id,
+            thread_id,
+            text,
+            capability,
+            str(goal_id) if goal_id else None,
+            viewing,
         )
         if messages:
             turn = sum(isinstance(m, HumanMessage) for m in messages)
@@ -132,6 +143,7 @@ async def _run_turn(
     text: str,
     capability: str | None,
     focus_goal_id: str | None = None,
+    viewing: dict[str, Any] | None = None,
 ) -> list[Any] | None:
     """The turn's messages when it completed, else None."""
     connectors = build_connectors(capability)
@@ -154,13 +166,15 @@ async def _run_turn(
                 pack=pack,
                 emitter=emitter,
                 focus_goal_id=focus_goal_id,
+                viewing=viewing,
+                said=text,
             )
             graph = build_graph(
                 build_chat_model(choice),
                 build_tools(deps),
                 state.checkpointer,
                 emitter,
-                _system_prompt(pack, episodes, earlier, focus_goal_id),
+                _system_prompt(pack, episodes, earlier, focus_goal_id, viewing),
             )
             final = await graph.ainvoke(
                 {"messages": [HumanMessage(text)]},
@@ -309,6 +323,8 @@ async def _send_or_keep(
     message in Review and skips a follow-up."""
     name = payload.get("person_name") or "them"
     first = payload.get("sequence_index", 0) == 0
+    if not approve and payload.get("in_review"):
+        return "Okay, not sent. It stays in Review."
     if not approve:
         if not first:
             return f"Okay, no follow-up to {name} for now."
@@ -411,6 +427,11 @@ async def _carry_out(
     if kind == "update_profile_details":
         await connectors.api.update_profile_details(user_id, payload["changes"])
         return "Saved to your profile. Your job searches will use it."
+    if kind == "workspace_change":
+        return await make_changes(connectors.api, user_id, payload)
+    if kind == "save_companies":
+        await connectors.api.save_matches(user_id, payload["goal_id"], payload["matches"], None)
+        return f"Saved {', '.join(m['domain'] for m in payload['matches'])} to your goal."
     if kind == "reorder_goals":
         await connectors.api.reorder_goals(user_id, payload["goal_ids"])
         return "Goal order updated."
@@ -423,6 +444,7 @@ async def _carry_out(
             run_id=None,
             trigger="ask_inroad",
             capability=capability,
+            request=payload.get("request"),
         )
         await emitter.emit(
             WorkflowStarted(

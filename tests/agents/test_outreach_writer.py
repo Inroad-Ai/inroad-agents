@@ -107,6 +107,17 @@ async def test_it_writes_from_the_brief_and_saves(model):
     assert "30 to 75 words" in prompt and "a short call" in prompt
 
 
+@pytest.mark.parametrize("schema", [writer.Message, writer.FounderMessage])
+def test_a_subject_line_written_into_the_message_is_taken_out(schema):
+    fields = {name: "x" for name in schema.model_fields}
+
+    made = schema.model_validate({**fields, "message": "Subject: Your covers\n\nI saw your post."})
+    kept = schema.model_validate({**fields, "message": "The subject: covers."})
+
+    assert made.message == "I saw your post."
+    assert kept.message == "The subject: covers."
+
+
 async def test_a_refused_message_is_written_again_with_the_reason(model):
     api = _Api(DraftRejected("it states 40, which is not in the facts"), SAVED)
 

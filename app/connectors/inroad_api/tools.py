@@ -469,6 +469,29 @@ class InroadApi:
         )
         return list(body["items"])
 
+    async def workspace(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, search: str = ""
+    ) -> dict[str, Any]:
+        """What the person has in this goal, with the ids `act` takes. No email address."""
+        found: dict[str, Any] = await self._json(
+            "GET",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/workspace",
+            scope=READ,
+            params={"search": search} if search else None,
+        )
+        return found
+
+    async def act(
+        self, user_id: uuid.UUID, goal_id: uuid.UUID | str, action: dict[str, Any]
+    ) -> None:
+        """One change the person approved. Call it only after the card was approved."""
+        await self._json(
+            "POST",
+            f"/internal/v1/users/{user_id}/goals/{goal_id}/actions",
+            scope=WRITE,
+            json=action,
+        )
+
     async def save_matches(
         self,
         user_id: uuid.UUID,
@@ -497,8 +520,11 @@ class InroadApi:
             idempotent=True,
         )
 
-    async def _open_run(self, path: str, **params: Any) -> uuid.UUID:
-        body = await self._json("POST", path, scope=WRITE, params=params or None)
+    async def _open_run(
+        self, path: str, words: dict[str, Any] | None = None, **params: Any
+    ) -> uuid.UUID:
+        sent = {"json": words} if words else {}
+        body = await self._json("POST", path, scope=WRITE, params=params or None, **sent)
         return uuid.UUID(str(body["run_id"]))
 
     async def open_founder_run(self, user_id: uuid.UUID, goal_id: Any) -> uuid.UUID:
@@ -506,10 +532,17 @@ class InroadApi:
         return await self._open_run(f"/internal/v1/users/{user_id}/goals/{goal_id}/founder/runs")
 
     async def open_meet_people_run(
-        self, user_id: uuid.UUID, goal_id: Any, *, find_more: bool = False
+        self,
+        user_id: uuid.UUID,
+        goal_id: Any,
+        *,
+        find_more: bool = False,
+        words: dict[str, Any] | None = None,
     ) -> uuid.UUID:
+        """`words` (who, why, where) on a general goal; a meet people goal has its own."""
         return await self._open_run(
             f"/internal/v1/users/{user_id}/goals/{goal_id}/meet-people/runs",
+            words,
             **({"find_more": "true"} if find_more else {}),
         )
 

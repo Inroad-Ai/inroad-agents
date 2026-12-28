@@ -8,6 +8,7 @@ from typing import Any
 
 from app.agents.fit_judge.agent import country_of
 from app.catalog.plan import MissionSpec, PlanSpec
+from app.core.settings import settings
 
 
 def _strings(value: Any) -> list[str]:
@@ -146,6 +147,12 @@ def explore(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     )
 
 
+def own_words(goal: dict[str, Any]) -> str:
+    """The goal as a research objective, when nothing better is known."""
+    what = (goal.get("intent") or {}).get("what") or goal.get("title") or "this goal"
+    return " ".join(f"Find what would move this goal forward: {what}".split())[:300]
+
+
 HANDED_OFF: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
     "founder": founder_run,
     "job_seeker": job_seeker_run,
@@ -154,6 +161,19 @@ HANDED_OFF: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
 
 
 def general(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
+    """A goal outside the four journeys when no model could read it (app/planner/journey.py
+    plans it otherwise): research from the person's own words, which no search box takes."""
+    if not settings.research_sessions_enabled:
+        return shared(goal, profile)
+    return PlanSpec(
+        missions=[
+            MissionSpec(id="m1", agent="research_session", brief={"objective": own_words(goal)})
+        ],
+        rationale="Research from the goal's own words",
+    )
+
+
+def shared(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
     query = _short([goal.get("title") or ""] + _strings(goal.get("intent")), 1) or ["companies"]
     return PlanSpec(
         missions=[
@@ -169,6 +189,7 @@ PLAYBOOKS: dict[str, Callable[[dict[str, Any], dict[str, Any]], PlanSpec]] = {
     "job_seeker": job_seeker,
     "founder": founder,
     "explore": explore,
+    "general": general,
 }
 
 
@@ -177,4 +198,4 @@ def default_plan(
 ) -> PlanSpec:
     if handed_off and goal.get("journey") in HANDED_OFF:
         return HANDED_OFF[goal["journey"]](goal, profile)
-    return PLAYBOOKS.get(goal.get("journey", ""), general)(goal, profile)
+    return PLAYBOOKS.get(goal.get("journey", ""), shared)(goal, profile)

@@ -104,7 +104,7 @@ TEMPLATES: dict[str, tuple[str, list[str]]] = {
 
 OPTION_REASONS: dict[str, tuple[str, str]] = {
     "job_seeker": ("Job search", "You want a role, and companies hiring for it."),
-    "founder": ("Find customers", "You are building something and want buyers or partners."),
+    "founder": ("Find customers", "You sell something and want customers or investors for it."),
     "explore": ("Explore a field", "You want to understand an industry before you commit."),
     "meet_people": ("Meet people", "You want introductions to people in a field or a role."),
     "general": (
