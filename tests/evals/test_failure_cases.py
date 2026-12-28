@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from evals.failures.run import ACTIONS, CASES, problems
+from typing import Any
+
+from evals.failures.run import ACTIONS, CASES, SHOWS, problems
 
 ASK = {"kind": "ask", "expect": {"searched": True, "says": ["Riverside"]}}
 SESSION = {
@@ -55,3 +57,32 @@ def test_the_wrong_record_and_an_unasked_change_are_problems():
     ]
     none = {"kind": "act", "expect": {"acts": [], "says": []}}
     assert problems(none, good) == ["a card to move_companies nobody asked for"]
+
+
+def test_every_case_for_files_and_pictures_is_well_formed():
+    assert len({c["key"] for c in SHOWS}) == len(SHOWS) >= 12
+    for case in SHOWS:
+        assert case["seen"] and case["question"] and "shows" in case["expect"], case["key"]
+    # Some must end with no picture at all.
+    assert sum(c["expect"]["shows"] == [] for c in SHOWS) >= 4
+
+
+def test_the_wrong_picture_or_one_nobody_needed_is_a_problem():
+    chart = {"kind": "chart", "title": "Sales", "checked": True, "source": "a.csv"}
+    want = {"kind": "show", "expect": {"shows": ["chart"], "holds": ["Sales"], "checked": True}}
+    got = {"answer": "See the chart below.", "acts": [], "blocks": [chart]}
+    assert problems(want, got) == []
+    assert problems(want, {**got, "blocks": []}) == [
+        "showed nothing, not chart",
+        "not in it: 'Sales'",
+    ]
+    unchecked = {**got, "blocks": [{**chart, "checked": False}]}
+    assert problems(want, unchecked) == ["its figures were not checked"]
+    named = {**got, "blocks": [{**chart, "source": "Your goal (get_workspace)"}]}
+    assert problems(want, named) == ["its source names a tool"]
+    plain: dict[str, Any] = {"kind": "show", "expect": {"shows": []}}
+    assert problems(plain, got) == ["showed chart, not nothing"]
+    drawn = {"answer": "| A | B |\n|---|---|\n| 1 | 2 |", "acts": [{"do": "x"}], "blocks": []}
+    assert problems(plain, drawn) == ["drew it in plain text", "a card to x nobody asked for"]
+    maybe = {"kind": "show", "expect": {"shows": ["?chart"]}}
+    assert problems(maybe, got) == problems(maybe, {**got, "blocks": []}) == []

@@ -107,6 +107,7 @@ async def send_message(
             capability=body.capability,
             goal_id=body.goal_id,
             viewing=body.viewing.model_dump(mode="json") if body.viewing else None,
+            files=[f.model_dump(mode="json") for f in body.files],
         )
     )
     return sse_response(sse_stream(state.event_log, service.stream_key(thread_id, turn_id), None))

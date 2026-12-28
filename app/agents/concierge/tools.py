@@ -6,18 +6,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
 
 from langchain_core.tools import BaseTool, StructuredTool
+from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.concierge import preferences
 from app.agents.concierge.drafts import MAX_ANGLE_CHARS, DraftNotWritten, written_by_api
+from app.agents.concierge.files import file_tools
+from app.agents.concierge.profile_tools import profile_tools
+from app.agents.concierge.visuals import visual_tools
 from app.agents.concierge.workspace import workspace_tools
 from app.agents.fit_judge.agent import (
     country_of,
@@ -67,6 +72,61 @@ _WORK = {
 }
 
 
+class Project(BaseModel):
+    """One thing the person built or worked on."""
+
+    name: str
+    description: str | None = None
+    url: str | None = None
+
+
+class Job(BaseModel):
+    """One job or role the person held. Dates as they say them ("2023", "Mar 2021")."""
+
+    company: str | None = None
+    title: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    description: str | None = None
+
+
+_PROFILE_LABELS = {
+    "first_name": "First name",
+    "last_name": "Last name",
+    "headline": "Headline",
+    "company": "Company",
+    "location": "Location",
+    "phone": "Phone",
+    "linkedin_url": "LinkedIn",
+    "github_url": "GitHub",
+    "website_url": "Website",
+    "x_url": "X",
+    "summary": "About you",
+}
+
+
+def _profile_lines(payload: dict[str, Any]) -> list[str]:
+    """Each change in plain words, so the card shows exactly what will be saved."""
+    lines = [
+        f"{label}: {payload[name]}" if payload[name] else f"Clear {label.lower()}"
+        for name, label in _PROFILE_LABELS.items()
+        if name in payload
+    ]
+    for name, verb in (("add_skills", "Add skills"), ("remove_skills", "Remove skills")):
+        if name in payload:
+            lines.append(f"{verb}: {', '.join(payload[name])}")
+    for project in payload.get("add_projects", []):
+        described = " - ".join(v for v in (project["name"], project.get("description")) if v)
+        lines.append(f"Project: {described}")
+    for job in payload.get("add_experience", []):
+        title = " at ".join(v for v in (job.get("title"), job.get("company")) if v)
+        dates = " to ".join(v for v in (job.get("start_date"), job.get("end_date")) if v)
+        lines.append(f"Job: {title}" + (f" ({dates})" if dates else ""))
+    lines += [f"Remove project: {name}" for name in payload.get("remove_projects", [])]
+    lines += [f"Remove job: {name}" for name in payload.get("remove_experience", [])]
+    return lines
+
+
 def _goal_detail(journey: str, intent: dict[str, Any], details: str) -> str:
     """The card shows what will be made, from the same values: never only the
     model's own words about it."""
@@ -90,6 +150,12 @@ UNTRUSTED_DOMAIN = (
     "researched now. Ask them to confirm this company in a new message."
 )
 
+# Anyone running a page can read what a search asks for, so a person's contact details stay out.
+_CONTACT = re.compile(
+    r"[\w.+-]+@[\w-]+\.\w|(?:\+|\b0|\()\d[\d\s().-]{7,}\d|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b"
+)
+_DOMAIN = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
+
 # Live web in one chat turn: room for real research; each search and read is paid.
 WEB_SEARCHES_PER_TURN = 15
 WEB_READS_PER_TURN = 25
@@ -109,6 +175,11 @@ class TurnDeps:
     viewing: dict[str, Any] | None = None
     # What the person wrote this turn.
     said: str = ""
+    thread_id: str = ""
+    # The files attached in this chat, without what they hold.
+    files: list[dict[str, Any]] = field(default_factory=list)
+    # What the person and the tools said in this chat so far; the graph keeps it filled.
+    seen: list[str] = field(default_factory=list)
 
 
 def _company_items(companies: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -332,6 +403,17 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
     def untrusted(domain: str) -> bool:
         return bool(web["tainted"]) and domain.lower().strip() not in trusted
 
+    def saw_file(text: str) -> None:
+        """A file is outside text, but a company written in it is one the person brought, so
+        it may be researched. Only text already in the file gets here, never the model's own
+        words, so an address cannot carry anything out."""
+        web["tainted"] = 1
+        read.append(text)
+        trusted.update(domain.lower() for domain in _DOMAIN.findall(text))
+
+    def outside_text_read() -> None:
+        web["tainted"] = 1
+
     async def web_search(query: str) -> str:
         """Search the live web for public pages our own data does not hold: a shop's
         submission rules, an event's speakers, recent news, people named on a page.
@@ -339,6 +421,11 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         a page names that page's address."""
         if web["searches"] <= 0:
             return "This turn's web searches are used up. Answer from what you found."
+        if _CONTACT.search(query):
+            return (
+                "Never put an email address or phone number in a web search. Search again "
+                "without it, for the company or the subject."
+            )
         web["searches"] -= 1
         async with d.emitter.tool("web_search", "Searching the web", query) as progress:
             found = await d.tools.sourcing.web_search(query)
@@ -590,13 +677,33 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         shifts: list[Shift] | None = None,
         years: int | None = None,
         replace: bool = False,
+        first_name: str | None = None,
+        last_name: str | None = None,
+        headline: str | None = None,
+        company: str | None = None,
+        location: str | None = None,
+        phone: str | None = None,
+        linkedin_url: str | None = None,
+        github_url: str | None = None,
+        website_url: str | None = None,
+        x_url: str | None = None,
+        summary: str | None = None,
+        add_skills: list[str] | None = None,
+        remove_skills: list[str] | None = None,
+        add_projects: list[Project] | None = None,
+        remove_projects: list[str] | None = None,
+        add_experience: list[Job] | None = None,
+        remove_experience: list[str] | None = None,
     ) -> str:
-        """Save what the person told you about their line of work, so job searches
-        and fit checks read it right: their career field, specialties (a nurse's
-        "ICU", a lawyer's "employment law"; up to 6), shifts they work and years
-        in the field. Send only what they told you. Specialties and shifts are
-        added to the saved ones; set replace only when they want the saved list
-        swapped for the one they gave. Never ask for or save licence numbers or
+        """Add to or change the person's profile with what they told you: name, headline,
+        company, where they are based (location), phone, links, the short text about
+        them (summary), skills, projects and jobs, and their line of work (career
+        field, specialties such as a nurse's "ICU", up to 6, shifts, years in the
+        field). Send only what they told you or asked you to write. An empty string
+        clears a field. A project or job with the same name is updated, not added
+        twice. remove_experience names a company, a title, or "title at company".
+        Specialties and shifts are added to the saved ones; set replace only when they
+        want the saved list swapped. Never ask for or save licence numbers or
         registration ids."""
         payload: dict[str, Any] = {}
         if career_field:
@@ -618,19 +725,47 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
             if not 0 <= years <= 60:
                 return "Years must be between 0 and 60."
             payload["years"] = years
+        texts = {
+            "first_name": first_name,
+            "last_name": last_name,
+            "headline": headline,
+            "company": company,
+            "location": location,
+            "phone": phone,
+            "linkedin_url": linkedin_url,
+            "github_url": github_url,
+            "website_url": website_url,
+            "x_url": x_url,
+            "summary": summary,
+        }
+        payload.update({name: value.strip() for name, value in texts.items() if value is not None})
+        lists = {
+            "add_skills": add_skills,
+            "remove_skills": remove_skills,
+            "remove_projects": remove_projects,
+            "remove_experience": remove_experience,
+        }
+        for name, values in lists.items():
+            if kept_values := [v.strip() for v in values or [] if v.strip()]:
+                payload[name] = kept_values
+        if add_projects:
+            payload["add_projects"] = [p.model_dump(exclude_none=True) for p in add_projects]
+        if add_experience:
+            payload["add_experience"] = [j.model_dump(exclude_none=True) for j in add_experience]
         if not payload:
-            return "Say what to save: a career field, specialties, shifts or years."
+            return "Say what to save: what on their profile should be added or changed."
         parts = [
             f"Field: {career_field.replace('_', ' ')}" if career_field else "",
             f"Specialties: {', '.join(payload['specialties'])}" if new else "",
             f"Shifts: {', '.join(payload['shifts']).replace('_', ' ')}" if shifts else "",
             f"Years in the field: {years}" if years is not None else "",
+            *_profile_lines(payload),
         ]
         return await ask_approval(
             "update_profile_details",
             {"changes": payload},
             "Update your profile",
-            ". ".join(p for p in parts if p) + ". Your job searches will use this.",
+            ". ".join(p for p in parts if p)[:900] + ".",
         )
 
     async def propose_goal_order(goal_ids: list[str]) -> str:
@@ -892,6 +1027,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         propose_goal_update,
         propose_preferences,
         propose_profile_details,
+        *profile_tools(d, ask_approval, outside_text_read),
         propose_goal_order,
         propose_memory,
         propose_start_work,
@@ -902,5 +1038,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         get_results,
         explore_industry,
         *workspace_tools(d, ask_approval, goal_for, read),
+        *visual_tools(d, saw_file),
+        *(file_tools(d, saw_file) if d.files else ()),
     )
     return [StructuredTool.from_function(coroutine=fn) for fn in tools]

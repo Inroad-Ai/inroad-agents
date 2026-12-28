@@ -1,7 +1,7 @@
 """Every table, imported in one place so Alembic and the schema test see
 the whole metadata."""
 
-from app.conversations.models import Conversation
+from app.conversations.models import Conversation, ConversationFile
 from app.core.models import Base
 from app.events.models import GoalEvent
 from app.memory.models import Episode, MemoryFact
@@ -12,6 +12,7 @@ __all__ = [
     "Artifact",
     "Base",
     "Conversation",
+    "ConversationFile",
     "Episode",
     "GoalEvent",
     "MemoryFact",

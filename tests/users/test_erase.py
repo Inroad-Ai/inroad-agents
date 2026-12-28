@@ -11,7 +11,7 @@ import pytest_asyncio
 from langgraph.checkpoint.base import empty_checkpoint
 from sqlalchemy import func, select
 
-from app.conversations.models import Conversation
+from app.conversations.models import Conversation, ConversationFile
 from app.core.checkpointer import delete_threads, get_checkpointer, open_checkpointer
 from app.core.security.service_auth import get_service_auth
 from app.events.models import GoalEvent
@@ -21,7 +21,17 @@ from app.projects.models import Project
 from app.runs.models import Artifact, Mission, Plan
 from tests.support.service_tokens import Issuer, bearer
 
-TABLES = (Plan, Mission, Artifact, MemoryFact, Episode, GoalEvent, Conversation, Project)
+TABLES = (
+    Plan,
+    Mission,
+    Artifact,
+    MemoryFact,
+    Episode,
+    GoalEvent,
+    Conversation,
+    ConversationFile,
+    Project,
+)
 STRANGER = Issuer("inroad-web", "k-web")
 
 
@@ -38,7 +48,8 @@ async def saver(test_database_url) -> AsyncGenerator:
 
 async def _seed(db, user_id: uuid.UUID, thread_id: str) -> None:
     plan = Plan(user_id=user_id, trigger="test")
-    db.add(plan)
+    conversation = Conversation(user_id=user_id, thread_id=thread_id)
+    db.add_all([plan, conversation])
     await db.flush()
     db.add_all(
         [
@@ -49,7 +60,15 @@ async def _seed(db, user_id: uuid.UUID, thread_id: str) -> None:
             ),
             Episode(user_id=user_id, summary="tried"),
             GoalEvent(user_id=user_id, goal_id=uuid.uuid4(), kind="created"),
-            Conversation(user_id=user_id, thread_id=thread_id),
+            ConversationFile(
+                user_id=user_id,
+                conversation_id=conversation.id,
+                upload_id=uuid.uuid4(),
+                position=1,
+                name="lease.txt",
+                kind="document",
+                text="rent",
+            ),
             Project(
                 user_id=user_id, goal_id=uuid.uuid4(), name="p", request="r", journey="job_seeker"
             ),

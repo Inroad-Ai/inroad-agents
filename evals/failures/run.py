@@ -4,6 +4,7 @@ web pages, so the same case can be compared before and after a change.
     uv run python -m evals.failures.run                      # every case, 3 times
     uv run python -m evals.failures.run --only ask_nurse_sponsor --runs 1
     uv run python -m evals.failures.run --actions            # what people tell Ask to do
+    uv run python -m evals.failures.run --shows              # files, tables, charts, diagrams
 
 The model is real and costs money; search, pages and our own data come from cases.json, so
 no search credit is spent. Every check is written by hand in the case's `expect`, never
@@ -28,12 +29,14 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from redis.asyncio import Redis
 
+from app.agents.concierge.files import outline
 from app.agents.concierge.graph import MAX_STEPS, build_graph
 from app.agents.concierge.tools import TurnDeps, build_tools
 from app.agents.session import agent as session
 from app.catalog.base import MissionContext
 from app.context.builder import ContextPack
 from app.conversations import approvals
+from app.conversations import repository as conversations_repository
 from app.conversations.service import _system_prompt
 from app.core.settings import settings
 from app.executor.budget import RunBudget
@@ -47,6 +50,11 @@ HERE = Path(__file__).resolve().parent
 CASES: list[dict[str, Any]] = json.loads((HERE / "cases.json").read_text())
 # What people tell Ask to do. Its own set, so the failures' score stays comparable.
 ACTIONS: list[dict[str, Any]] = json.loads((HERE / "actions.json").read_text())
+# Questions about attached files, and when Ask should draw something.
+SHOWS: list[dict[str, Any]] = json.loads((HERE / "shows.json").read_text())
+_DRAWN = ("table", "chart", "diagram")
+# A table or a code block in the answer's own text.
+_IN_TEXT = re.compile(r"^\s*\|?[\s:|-]*---[\s:|-]*\|[\s:|-]*$|```", re.MULTILINE)
 
 
 def _words(text: str) -> set[str]:
@@ -146,16 +154,19 @@ class FrozenApi:
 
 
 class _Events:
-    """An event log that keeps the approval cards."""
+    """An event log that keeps the approval cards and what was drawn."""
 
     redis = None
 
     def __init__(self) -> None:
         self.cards: list[str] = []
+        self.blocks: list[dict[str, Any]] = []
 
     async def append(self, stream_key: str, event: Any) -> int:
         if event.type == "approval.required":
             self.cards.append(event.approval_id)
+        elif event.type == "block" and event.block["kind"] in _DRAWN:
+            self.blocks.append(event.block)
         return 0
 
 
@@ -182,6 +193,16 @@ def _goal(case: dict[str, Any]) -> dict[str, Any]:
     return {"id": str(uuid.uuid4()), "status": "active", "priority": 1, **case["goal"]}
 
 
+# What each person's files hold, in place of the table that keeps them.
+_FILES: dict[uuid.UUID, list[dict[str, Any]]] = {}
+
+
+async def _open_frozen(
+    db: Any, *, user_id: uuid.UUID, thread_id: str, ref: str
+) -> dict[str, Any] | None:
+    return next((f for f in _FILES[user_id] if f["ref"] == ref), None)
+
+
 async def run_ask(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
     sourcing, goal, user = FrozenSourcing(case), _goal(case), uuid.uuid4()
     pack = ContextPack(
@@ -191,6 +212,12 @@ async def run_ask(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
     emitter = Emitter(events, "eval")  # type: ignore[arg-type]
     api, viewing = FrozenApi(case.get("workspace")), case.get("viewing")
     tools: Any = type("Tools", (), {"sourcing": sourcing, "api": api, "keys": NoUserKeys()})
+    files = [
+        {**f, "ref": f"f{at}", "upload_id": str(at), "outline": outline(f)}
+        for at, f in enumerate(case.get("files", []), start=1)
+    ]
+    _FILES[user] = files
+    conversations_repository.open_file = _open_frozen  # type: ignore[assignment]
     deps = TurnDeps(
         user_id=user,
         db=None,  # type: ignore[arg-type]
@@ -201,18 +228,24 @@ async def run_ask(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
         focus_goal_id=goal["id"],
         viewing=viewing,
         said=case["question"],
+        files=files,
     )
     graph = build_graph(
         build_chat_model(platform_choice(AgentRole.CONCIERGE)),
         build_tools(deps),
         InMemorySaver(),
         emitter,
-        _system_prompt(pack, [], [], goal["id"], viewing),
+        _system_prompt(pack, [], [], goal["id"], viewing, files, {f["upload_id"] for f in files}),
+        seen=deps.seen,
     )
-    final = await graph.ainvoke(
-        {"messages": [HumanMessage(case["question"])]},
-        {"configurable": {"thread_id": "eval"}, "recursion_limit": MAX_STEPS},
-    )
+    final: dict[str, Any] = {}
+    for question in [*case.get("first", []), case["question"]]:
+        # Only the last answer is judged.
+        events.blocks.clear()
+        final = await graph.ainvoke(
+            {"messages": [HumanMessage(question)]},
+            {"configurable": {"thread_id": "eval"}, "recursion_limit": MAX_STEPS},
+        )
     acts: list[dict[str, Any]] = []
     for card in events.cards:
         taken = await approvals.take(redis, user_id=user, approval_id=card)
@@ -220,7 +253,12 @@ async def run_ask(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
         payload = taken["payload"]
         acts += payload.get("actions") or [{"do": taken["kind"], **payload}]
     answer = text_of(final["messages"][-1])
-    return {"answer": answer, "searches": sourcing.searches, "acts": acts}
+    return {
+        "answer": answer,
+        "searches": sourcing.searches,
+        "acts": acts,
+        "blocks": events.blocks,
+    }
 
 
 async def run_session(case: dict[str, Any], redis: Redis) -> dict[str, Any]:
@@ -277,6 +315,8 @@ def problems(case: dict[str, Any], got: dict[str, Any]) -> list[str]:
         saved = [m["domain"] for a in got["acts"] for m in a.get("matches", [])]
         out += [f"did not save {d}" for d in case.get("saves", []) if d not in saved]
         return out + [f"answer lacks {p!r}" for p in want["says"] if not _in(p, got["answer"])]
+    if case["kind"] == "show":
+        return _problems_shown(want, got)
     if case["kind"] == "ask":
         if "searched" in want and bool(got["searches"]) != want["searched"]:
             out.append("did not check the web" if want["searched"] else "searched for nothing")
@@ -295,6 +335,27 @@ def problems(case: dict[str, Any], got: dict[str, Any]) -> list[str]:
     if want.get("none") and (got["matches"] or got["people"]):
         out.append("saved something off topic")
     return out
+
+
+def _problems_shown(want: dict[str, Any], got: dict[str, Any]) -> list[str]:
+    """A kind written "?table" may be shown or not."""
+    out = []
+    drawn = [b["kind"] for b in got["blocks"]]
+    asked = [k for k in want["shows"] if not k.startswith("?")]
+    allowed = {k.lstrip("?") for k in want["shows"]}
+    if (asked and set(drawn) != set(asked)) or set(drawn) - allowed:
+        shown = " and ".join(sorted(set(drawn))) or "nothing"
+        out.append(f"showed {shown}, not {' and '.join(asked) or 'nothing'}")
+    held = json.dumps(got["blocks"], ensure_ascii=False)
+    out += [f"not in it: {p!r}" for p in want.get("holds", []) if not _in(p, held)]
+    if want.get("checked") and not all(b["checked"] for b in got["blocks"]):
+        out.append("its figures were not checked")
+    if any(re.search(r"\b(get|work|read|web|search)_\w+", b["source"]) for b in got["blocks"]):
+        out.append("its source names a tool")
+    if _IN_TEXT.search(got["answer"]):
+        out.append("drew it in plain text")
+    out += [f"answer lacks {p!r}" for p in want.get("says", []) if not _in(p, got["answer"])]
+    return out + [f"a card to {a['do']} nobody asked for" for a in got["acts"]]
 
 
 def _in(pattern: str, text: str) -> bool:
@@ -321,11 +382,11 @@ async def main() -> None:
     args.add_argument("--parallel", type=int, default=6)
     args.add_argument("--name", default="", help="a word for the report, such as before")
     args.add_argument("--actions", action="store_true", help="what people tell Ask to do")
+    args.add_argument("--shows", action="store_true", help="files, tables, charts, diagrams")
     opts = args.parse_args()
     only = tuple(k for k in opts.only.split(",") if k)
-    cases = [
-        c for c in (ACTIONS if opts.actions else CASES) if not only or c["key"].startswith(only)
-    ]
+    chosen = ACTIONS if opts.actions else SHOWS if opts.shows else CASES
+    cases = [c for c in chosen if not only or c["key"].startswith(only)]
     redis = Redis.from_url(settings.redis_url)
     gate = asyncio.Semaphore(opts.parallel)
     runs = await asyncio.gather(

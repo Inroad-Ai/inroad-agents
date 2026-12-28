@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.conversations.models import Conversation
+from app.conversations.models import Conversation, ConversationFile
 
 
 async def thread_ids_for_user(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
@@ -151,3 +151,88 @@ async def decide_card(
             .values(cards=cards)
         )
     return turn
+
+
+async def files_for(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str
+) -> list[dict[str, Any]]:
+    """The thread's files in the order they came, without what they hold."""
+    rows = await db.execute(
+        select(
+            ConversationFile.position,
+            ConversationFile.upload_id,
+            ConversationFile.name,
+            ConversationFile.kind,
+            ConversationFile.outline,
+            ConversationFile.note,
+        )
+        .join(Conversation, Conversation.id == ConversationFile.conversation_id)
+        .where(ConversationFile.user_id == user_id, Conversation.thread_id == thread_id)
+        .order_by(ConversationFile.position)
+    )
+    return [
+        {
+            "ref": f"f{r.position}",
+            "upload_id": str(r.upload_id),
+            "name": r.name,
+            "kind": r.kind,
+            "outline": r.outline,
+            "note": r.note,
+        }
+        for r in rows
+    ]
+
+
+async def keep_files(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str, files: list[dict[str, Any]]
+) -> None:
+    """Adds files the thread does not hold yet. Call it under the thread's lock."""
+    conversation_id = await db.scalar(
+        select(Conversation.id).where(
+            Conversation.user_id == user_id, Conversation.thread_id == thread_id
+        )
+    )
+    if conversation_id is None:
+        return
+    held = await files_for(db, user_id=user_id, thread_id=thread_id)
+    db.add_all(
+        ConversationFile(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            upload_id=uuid.UUID(f["id"]),
+            position=position,
+            name=f["name"],
+            kind=f["kind"],
+            outline=f["outline"],
+            note=f["note"],
+            text=f["text"],
+            sheets=f["sheets"],
+        )
+        for position, f in enumerate(files, start=len(held) + 1)
+    )
+    await db.flush()
+
+
+async def open_file(
+    db: AsyncSession, *, user_id: uuid.UUID, thread_id: str, ref: str
+) -> dict[str, Any] | None:
+    """What one of the thread's files holds, by the name the model uses for it."""
+    if not ref[1:].isdecimal() or len(ref) > 4:
+        return None
+    row = (
+        await db.execute(
+            select(
+                ConversationFile.name,
+                ConversationFile.note,
+                ConversationFile.text,
+                ConversationFile.sheets,
+            )
+            .join(Conversation, Conversation.id == ConversationFile.conversation_id)
+            .where(
+                ConversationFile.user_id == user_id,
+                Conversation.thread_id == thread_id,
+                ConversationFile.position == int(ref[1:]),
+            )
+        )
+    ).one_or_none()
+    return dict(row._mapping) if row else None

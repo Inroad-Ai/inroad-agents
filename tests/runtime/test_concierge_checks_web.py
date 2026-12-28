@@ -130,6 +130,7 @@ def test_the_prompt_asks_for_the_web_before_saying_none():
                 "saved",
                 "episodes",
                 "viewing",
+                "files",
             ],
             "",
         ),
