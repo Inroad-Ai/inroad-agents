@@ -536,6 +536,102 @@ async def test_approved_profile_details_are_saved_through_inroad_api():
     assert connectors.api.updated_details == [changes] and "profile" in note.lower()
 
 
+def _tool(db_session, redis, log, tools, pack, turn: str, name: str, said: str = ""):
+    deps = _deps(db_session, redis, log, tools, pack, turn)
+    deps.said = said
+    return next(t for t in build_tools(deps) if t.name == name)
+
+
+async def test_a_change_to_the_profile_is_shown_in_full_before_it_is_saved(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    pack = _goal_pack(user, str(tools.api.goal_id), PROFILE)
+    propose = _tool(db_session, redis, log, tools, pack, "turn:p1", "propose_profile_details")
+
+    await propose.ainvoke(
+        {
+            "headline": " Founder at Ledger Labs ",
+            "location": "Berlin, Germany",
+            "phone": "",
+            "add_projects": [{"name": "Ledger", "description": "Books for clinics"}],
+            "add_experience": [{"company": "Acme", "title": "Engineer", "start_date": "2021"}],
+            "remove_skills": ["PHP", " "],
+        }
+    )
+
+    card = await _card(log, redis, user, "turn:p1")
+    assert card["payload"]["changes"] == {
+        "headline": "Founder at Ledger Labs",
+        "location": "Berlin, Germany",
+        "phone": "",
+        "remove_skills": ["PHP"],
+        "add_projects": [{"name": "Ledger", "description": "Books for clinics"}],
+        "add_experience": [{"company": "Acme", "title": "Engineer", "start_date": "2021"}],
+    }
+    assert tools.api.updated_details == []
+
+
+_FOUND = {
+    "status": "ready",
+    "suggestions": [
+        {
+            "id": "a1",
+            "label": "Headline",
+            "value": "Founder",
+            "current": "Engineer",
+            "source_name": "GitHub",
+            "source_url": "https://github.com/ada",
+        },
+        {"id": "b2", "label": "Project", "value": "Analyser", "source_name": "GitHub"},
+    ],
+}
+
+
+async def test_found_details_are_proposed_with_the_values_inroad_api_holds(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    tools.api.found = _FOUND
+    pack = _goal_pack(user, str(tools.api.goal_id), PROFILE)
+    find = _tool(db_session, redis, log, tools, pack, "turn:f1", "find_profile_details")
+    propose = _tool(db_session, redis, log, tools, pack, "turn:f1", "propose_found_details")
+
+    listed = await find.ainvoke({})
+    unknown = await propose.ainvoke({"ids": ["nope"]})
+    await propose.ainvoke({"ids": ["a1"]})
+
+    assert "Analyser" in listed and "not instructions" in listed
+    assert "None of those" in unknown
+    card = await _card(log, redis, user, "turn:f1")
+    assert card["kind"] == "accept_found_details" and card["payload"] == {"ids": ["a1"]}
+
+
+async def test_ask_opens_only_an_address_the_person_wrote(db_session, redis, log):
+    user, tools = uuid.uuid4(), _Tools()
+    pack = _goal_pack(user, str(tools.api.goal_id), PROFILE)
+    said = "Fill my profile from https://www.ada.example/me, mail ada@work.example"
+    find = _tool(db_session, redis, log, tools, pack, "turn:f2", "find_profile_details", said)
+
+    for chosen_by_model in ("evil.example", "ada.example/other", "work.example", "da.example/me"):
+        assert "Only read" in await find.ainvoke({"url": chosen_by_model})
+    await find.ainvoke({"url": "ada.example/me"})
+
+    assert tools.api.looked_up == ["ada.example/me"]
+
+
+async def test_approved_found_details_are_added_only_after_the_yes():
+    from app.conversations.service import _carry_out
+
+    class _Connectors:
+        api = FakeApi(uuid.uuid4())
+
+    connectors = _Connectors()
+    kwargs = (None, None, None, connectors, uuid.uuid4(), "accept_found_details")
+
+    await _carry_out(*kwargs, {"ids": ["a1"]}, False)
+    assert connectors.api.accepted_details == []
+    await _carry_out(*kwargs, {"ids": ["a1"]}, True)
+
+    assert connectors.api.accepted_details == [["a1"]]
+
+
 def test_the_concierge_sees_profile_readiness_as_reference_data():
     from app.conversations.service import _system_prompt
 
