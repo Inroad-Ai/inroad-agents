@@ -17,6 +17,7 @@ from redis.asyncio import Redis
 from app.agents.market_mapper import agent as market_mapper
 from app.core.logging import exception_fields
 from app.core.steps import StepLog, counted
+from app.founder_brief.partners import SEARCH_LIMIT, maker_of, partner
 
 logger = logging.getLogger(__name__)
 
@@ -68,14 +69,14 @@ async def build(
     names |= {d: c["name"] for c in competitors if (d := _domain(c.get("website")))}
 
     partners: list[dict[str, Any]] = []
-    works_with = (data.get("product") or {}).get("works_with", [])[:4]
+    product = data.get("product") or {}
+    works_with = product.get("works_with", [])[:4]
+    pages = product.get("works_with_pages", [])
     async with steps.step("Looking for partners in our company data", optional=True) as step:
         for term in works_with:
-            for company in await sourcing.search_companies(q=term, limit=5):
-                domain = company.get("domain")
-                if domain and domain not in taken and domain not in {p["domain"] for p in partners}:
-                    name = company.get("name") or domain
-                    partners.append({"name": name, "domain": domain, "why": f"Works with {term}"})
+            company = maker_of(term, await sourcing.search_companies(q=term, limit=SEARCH_LIMIT))
+            if company and company["domain"] not in taken | {p["domain"] for p in partners}:
+                partners.append(partner(term, company, pages))
         step.detail = (
             counted(len(partners), "partner") + " found"
             if works_with
@@ -189,7 +190,12 @@ async def read(redis: Redis, *, job_id: str, user_id: uuid.UUID) -> dict[str, An
 
 
 async def latest(redis: Redis, *, user_id: uuid.UUID, goal_id: uuid.UUID) -> dict[str, Any] | None:
-    return await _get(redis, _latest_key(user_id, goal_id), user_id)
+    saved = await _get(redis, _latest_key(user_id, goal_id), user_id)
+    if saved and saved.get("result"):
+        # Briefs saved before partners named their proof matched parts of names.
+        result = saved["result"]
+        result["partners"] = [p for p in result.get("partners", []) if "url" in p]
+    return saved
 
 
 async def run(

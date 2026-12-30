@@ -10,9 +10,17 @@ from typing import Any
 
 from app.agents.market_mapper.agent import Insights, Problem
 from app.founder_brief import service
+from app.founder_brief.partners import partner
 
 INPUT = {
-    "product": {"name": "WAIVS", "works_with": ["Epic"], "category": "Health"},
+    "product": {
+        "name": "WAIVS",
+        "works_with": ["Epic", "MendU", "Anthropic", "Linear"],
+        "works_with_pages": [
+            {"name": "Epic", "quote": "Works with Epic", "url": "https://waivs.test/apps"}
+        ],
+        "category": "Health",
+    },
     "customer_types": [{"name": "Clinics", "buyer_titles": ["COO"]}],
     "customers": [
         {
@@ -48,10 +56,16 @@ class _Api:
 
 class _Sourcing:
     async def search_companies(self, *, q=None, country=None, hiring=False, limit=10):
-        return [
+        companies = [
+            {"domain": "epic.com", "name": "Epic Inc."},
             {"domain": "epic-partner.com", "name": "Epic Partner"},
             {"domain": "mendu.ai", "name": "MendU"},
+            {"domain": "misanthropic.org", "name": "Misanthropic"},
+            {"domain": "philanthropic.org", "name": "Philanthropic"},
+            {"domain": "linear.app", "name": "Linear"},
+            {"domain": "linear.de", "name": "Linear GmbH"},
         ]
+        return [c for c in companies if q.lower() in c["name"].lower()]
 
     async def funding_rounds(self, *, limit=100):
         return [
@@ -106,9 +120,16 @@ async def test_the_brief_counts_reads_our_data_and_keeps_only_quoted_problems():
     assert brief["market"]["segments"] == [{"name": "Clinics", "count": 2}]
     assert [p["problem"] for p in brief["market"]["problems"]] == ["Post-op calls eat staff time"]
     assert [m["company"] for m in brief["market"]["movement"]] == ["MendU"]
-    assert [p["domain"] for p in brief["partners"]] == [
-        "epic-partner.com"
-    ]  # a competitor is not a partner
+    # Not a competitor, not a name that only contains the tool's, not one of two namesakes.
+    assert brief["partners"] == [
+        {
+            "name": "Epic Inc.",
+            "domain": "epic.com",
+            "why": "Your site says your product works with Epic",
+            "quote": "Works with Epic",
+            "url": "https://waivs.test/apps",
+        }
+    ]
     assert brief["gtm"]["channels"][0] == {"name": "Web search", "count": 2}
     assert brief["people"]["buyers"] == [
         {"name": "Ana", "title": "COO", "company": "Acme Clinic", "domain": "acme.com"}
@@ -146,6 +167,27 @@ async def test_a_brief_is_read_by_its_person_only_and_kept_as_the_goals_latest(r
     latest = await service.latest(redis, user_id=user, goal_id=goal)
     assert latest is not None and latest["result"]["market"]["segments"]
     assert await service.latest(redis, user_id=uuid.uuid4(), goal_id=goal) is None
+
+
+async def test_a_saved_brief_drops_partners_matched_the_old_way(redis):
+    user, goal = uuid.uuid4(), uuid.uuid4()
+    old = {"name": "Philanthropic", "domain": "philanthropic.org", "why": "Works with Anthropic"}
+    new = {**old, "name": "Epic", "url": None}
+    await service._set(
+        redis,
+        service._latest_key(user, goal),
+        user,
+        60,
+        status="done",
+        result={"partners": [old, new]},
+    )
+    latest = await service.latest(redis, user_id=user, goal_id=goal)
+    assert latest is not None and [p["name"] for p in latest["result"]["partners"]] == ["Epic"]
+
+
+def test_a_tool_typed_in_by_hand_has_no_page():
+    found = partner("Slack", {"name": "Slack", "domain": "slack.com"}, [])
+    assert found["url"] is None and found["why"] == "You told us your product works with Slack"
 
 
 async def test_the_brief_shows_each_step_as_it_happens(redis):
