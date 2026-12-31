@@ -1,4 +1,4 @@
-"""Ask Inroad's reach-out flow, Boardy-style: research one company with its
+"""Ask IntroLee's reach-out flow, Boardy-style: research one company with its
 steps streamed live, say who to contact and why from what was found, write the
 message, and keep it in Review only once the person approves. Never sends."""
 
@@ -214,7 +214,7 @@ async def test_the_goal_the_person_is_viewing_beats_their_top_priority_goal(db_s
     tools.api.research_reads = 2
 
     async def brief(*args, **kwargs):
-        raise NotSupported("brief")  # an inroad-api without the writer's routes
+        raise NotSupported("brief")  # an intro-api without the writer's routes
 
     tools.api.outreach_brief = brief  # type: ignore[attr-defined]
     tools.api.start_outreach_draft = start  # type: ignore[attr-defined]

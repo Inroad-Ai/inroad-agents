@@ -1,4 +1,4 @@
-"""Every live event a chat turn or a plan run can emit. Shown in Ask Inroad as
+"""Every live event a chat turn or a plan run can emit. Shown in Ask IntroLee as
 the answer streaming in, a tool timeline ("Searching our company data…" →
 "Done, 24 companies"), sub-agent progress and approval cards. Events carry
 labels and summaries only: never a key, a raw error message or private facts."""

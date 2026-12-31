@@ -1,4 +1,4 @@
-"""Ask Inroad threads. Messages and graph state live in the LangGraph
+"""Ask IntroLee threads. Messages and graph state live in the LangGraph
 checkpointer under `thread_id`; this row ties the thread to its user."""
 
 from __future__ import annotations

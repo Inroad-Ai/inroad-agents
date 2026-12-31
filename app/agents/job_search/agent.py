@@ -86,7 +86,7 @@ async def _save(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]])
 JOB_SEARCH = SubAgent(
     name="job_search",
     label="Searching for companies that fit",
-    description="A job search run only: Inroad's own search for the person's roles and place.",
+    description="A job search run only: IntroLee's own search for the person's roles and place.",
     brief_model=Brief,
     run=_search,
 )

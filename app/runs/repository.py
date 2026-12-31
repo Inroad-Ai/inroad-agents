@@ -69,7 +69,7 @@ async def get_plan(db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID) 
 
 
 async def plan_for_run(db: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUID) -> Plan | None:
-    """The newest plan made for an inroad-api run."""
+    """The newest plan made for an intro-api run."""
     return await db.scalar(
         select(Plan)
         .where(Plan.user_id == user_id, Plan.api_run_id == run_id)
@@ -100,7 +100,7 @@ async def set_api_run(
 async def claim_api_run(
     db: AsyncSession, *, user_id: uuid.UUID, plan_id: uuid.UUID, run_id: uuid.UUID
 ) -> bool:
-    """Puts an inroad-api run on this plan unless another live plan holds it.
+    """Puts an intro-api run on this plan unless another live plan holds it.
     The lock lasts until the caller commits, so two plans never both claim
     it. A pending plan older than a lease has died and no longer holds it."""
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(run_id), 0))))
