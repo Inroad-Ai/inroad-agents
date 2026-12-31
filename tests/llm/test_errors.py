@@ -19,6 +19,7 @@ from app.llm.errors import key_rejected, rate_limited, request_refused
 class _StatusError(Exception):
     def __init__(self, status: int) -> None:
         self.status_code = status
+        self.body: object = None
 
 
 @pytest.mark.parametrize("exc", [ModelRateLimitError("quota"), _StatusError(429)])
@@ -53,3 +54,10 @@ def test_a_limit_reported_in_the_middle_of_an_answer_is_still_a_limit() -> None:
     ):
         assert rate_limited(APIError("no", request, body=body))
     assert not rate_limited(APIError("no", request, body={"code": "server_error"}))
+
+
+def test_a_wrong_grok_key_is_a_rejected_key_although_xai_answers_400():
+    wrong_key = _StatusError(400)
+    wrong_key.body = "Incorrect API key provided. You can obtain an API key from xAI."
+    assert key_rejected(wrong_key)
+    assert not key_rejected(_StatusError(400))

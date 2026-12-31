@@ -4,6 +4,7 @@ user's key, and no network call while building."""
 from __future__ import annotations
 
 import pytest
+from langchain_anthropic import ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
@@ -53,3 +54,16 @@ def test_gemini_maps_to_google_genai():
 
 def test_groq_maps_to_groq():
     assert isinstance(build_chat_model(_choice("groq", "llama-x")), ChatGroq)
+
+
+def test_grok_uses_openai_provider_with_xai_base_url():
+    model = build_chat_model(_choice("xai", "grok-x"))
+    assert isinstance(model, ChatOpenAI)
+    assert model.openai_api_base == settings.xai_base_url
+    assert model.reasoning_effort is None
+
+
+def test_claude_maps_to_anthropic_with_thinking_off():
+    model = build_chat_model(_choice("claude", "claude-haiku-5-5"))
+    assert isinstance(model, ChatAnthropic)
+    assert model.thinking == {"type": "disabled"}

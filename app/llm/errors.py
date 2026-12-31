@@ -34,9 +34,13 @@ def rate_limited(exc: BaseException) -> bool:
 
 
 def key_rejected(exc: BaseException) -> bool:
-    return isinstance(exc, ModelAuthenticationError | ModelPermissionDeniedError) or _status(
-        exc
-    ) in (401, 403)
+    status = _status(exc)
+    return (
+        isinstance(exc, ModelAuthenticationError | ModelPermissionDeniedError)
+        or status in (401, 403)
+        # xAI answers a wrong key with 400, so only its words, kept in the body, tell.
+        or (status == 400 and "incorrect api key" in str(getattr(exc, "body", "")).lower())
+    )
 
 
 def request_refused(exc: BaseException) -> bool:

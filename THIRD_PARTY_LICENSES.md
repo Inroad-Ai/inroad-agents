@@ -7,6 +7,7 @@ This project depends on the open source packages below. Each one keeps its own l
 | alembic | 1.20.1 | MIT |
 | annotated-doc | 0.0.7 | MIT |
 | annotated-types | 0.8.0 | MIT |
+| anthropic | 2.25.0 | MIT License |
 | anyio | 4.16.0 | MIT |
 | arq | 0.28.0 | MIT License |
 | ast_serialize | 0.13.1 | MIT |
@@ -17,6 +18,7 @@ This project depends on the open source packages below. Each one keeps its own l
 | click | 8.5.1 | BSD-3-Clause |
 | cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
 | distro | 1.9.0 | Apache Software License |
+| docstring_parser | 0.18.0 | MIT License |
 | fastapi | 0.168.0 | MIT |
 | filetype | 1.2.0 | MIT License |
 | google-auth | 2.63.5 | Apache Software License |
@@ -36,6 +38,7 @@ This project depends on the open source packages below. Each one keeps its own l
 | jsonpatch | 1.49 | BSD-3-Clause |
 | jsonpointer | 3.12 | BSD-3-Clause |
 | langchain | 1.6.0 | MIT License |
+| langchain-anthropic | 1.9.3 | MIT License |
 | langchain-core | 1.9.4 | MIT License |
 | langchain-google-genai | 4.6.0 | MIT |
 | langchain-groq | 1.2.1 | MIT License |

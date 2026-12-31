@@ -9,6 +9,7 @@ import os
 import socket
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from typing import get_args
 
 import asyncpg
 import pytest
@@ -22,7 +23,7 @@ from alembic import command
 from app.core.database import get_db
 from app.core.security.service_auth import get_service_auth
 from app.core.security.service_auth_keys import build_binding
-from app.core.settings import settings
+from app.core.settings import LLMProvider, settings
 from app.main import app
 from tests.support.service_tokens import API, bearer, trusted
 
@@ -38,8 +39,8 @@ def _no_keys(monkeypatch):
     monkeypatch.setattr(settings, "service_token_key_id", "")
     monkeypatch.setattr(settings, "service_token_private_key", SecretStr(""))
     monkeypatch.setattr(settings, "service_auth_trusted_issuers", "")
-    for name in ("openai_api_key", "gemini_api_key", "groq_api_key", "modelscope_api_key"):
-        monkeypatch.setattr(settings, name, SecretStr(""))
+    for provider in get_args(LLMProvider):
+        monkeypatch.setattr(settings, f"{provider}_api_key", SecretStr(""))
     # Nor the developer's model choices: the platform default is OpenAI, no per-role override.
     monkeypatch.setattr(settings, "platform_llm_provider", "openai")
     monkeypatch.setattr(settings, "platform_llm_model", "gpt-6-luna")

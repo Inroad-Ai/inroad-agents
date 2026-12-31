@@ -69,6 +69,8 @@ def test_a_brief_sent_as_a_json_string_is_read_as_an_object():
         ("openai", "function_calling"),
         ("groq", "function_calling"),
         ("modelscope", "function_calling"),
+        ("xai", "function_calling"),
+        ("claude", "function_calling"),
     ],
 )
 def test_structured_output_mode_per_provider(provider, method):
