@@ -1,12 +1,12 @@
-# inroad-agents
+# introlee-agents
 
-The agent system behind Inroad. A planner writes a plan for a goal over a fixed catalogue of
+The agent system behind IntroLee. A planner writes a plan for a goal over a fixed catalogue of
 tested sub-agents. An executor runs the plan, a critic checks every result, and the planner
-re-plans when needed. Ask Inroad (the Concierge) is the chat face of the same system.
+re-plans when needed. Ask IntroLee (the Concierge) is the chat face of the same system.
 
-This repo is called only by `inroad-api`, which owns user data and is the only public API. It
-calls `inroad-api`, `inroad-sourcing` and `inroad-intelligence` with Ed25519 service tokens. It
-never sends email and never serves browsers directly. Design: inroad-docs
+This repo is called only by `introlee-api`, which owns user data and is the only public API. It
+calls `introlee-api`, `introlee-sourcing` and `introlee-intelligence` with Ed25519 service tokens. It
+never sends email and never serves browsers directly. Design: introlee-docs
 `docs/architecture/services/agents.md`, ADR 0013 (plan, execute, critique) and ADR 0004
 (durable runs with leases).
 
@@ -64,7 +64,7 @@ place that writes SQL, `models.py` and `schemas.py` hold data shapes. Layering:
   or `repository`, `connectors`, `llm`, `prompts`. Never import another module's tables.
 - `agents`, `catalog`, `critic` and `executor` never import `router` modules.
 - `core` imports nothing from the rest of `app`.
-- Only `app/connectors/` makes HTTP calls to other Inroad services.
+- Only `app/connectors/` makes HTTP calls to other IntroLee services.
 
 ## Engineering standards
 
@@ -154,14 +154,14 @@ Approvals and sending
   Redis record (`app/conversations/approvals.py`, key `agents:approval:<id>`, 24 hour TTL):
   `create` stores owner, kind and payload; `take` checks the owner, then deletes atomically so an
   action runs once. This service does not use LangGraph `interrupt()`.
-- This repo never sends email or messages. It writes drafts; `inroad-api` sends only after the
+- This repo never sends email or messages. It writes drafts; `introlee-api` sends only after the
   person approves, from their own account. Never add a code path that sends without approval. See
   ADR 0012.
 
 API design
 - Routes use typed Pydantic request and response models. Return proper status codes (404 for a
   missing or foreign resource, 409 for a conflict, 422 for invalid input). The OpenAPI schema is
-  the contract with `inroad-api`; additive changes only without a coordinated release.
+  the contract with `introlee-api`; additive changes only without a coordinated release.
 - Paginate any list that can grow.
 
 ## Testing
@@ -181,7 +181,7 @@ API design
   with no model.
 - Evals: `evals/people.json` holds sample people per journey; `tests/evals/test_playbooks.py`
   checks the default plans offline. `evals/run_planner.py` measures the real planner by hand.
-  `evals/live/scenarios.py` runs end to end inside `inroad-api` and needs a full local stack and
+  `evals/live/scenarios.py` runs end to end inside `introlee-api` and needs a full local stack and
   real model, so it is never part of CI. Add a person or scenario when you fix a planning bug.
 
 ## Security and privacy
@@ -221,13 +221,13 @@ API design
 
 ## Documentation
 
-- Behaviour or design change: update inroad-docs `docs/architecture/services/agents.md` (and the
+- Behaviour or design change: update introlee-docs `docs/architecture/services/agents.md` (and the
   relevant page such as `outreach.md` or `async-jobs.md`).
-- A decision with trade-offs (new agent pattern, approval model, provider): add an ADR in inroad-docs
+- A decision with trade-offs (new agent pattern, approval model, provider): add an ADR in introlee-docs
   `docs/decisions/`.
 - New or changed environment variable: update `.env.example` and the README.
 - Prompt or eval changes: update `evals/EVALUATION.md` when results change.
-- Changed route or schema: the OpenAPI output changes with it; tell the `inroad-api` owners.
+- Changed route or schema: the OpenAPI output changes with it; tell the `introlee-api` owners.
 
 ## Definition of done
 

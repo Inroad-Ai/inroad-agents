@@ -5,7 +5,7 @@ Run from inroad-api (it uses inroad-api's code to create users and sign in):
 
     cd inroad-api && PYTHONPATH=. .venv/bin/python ../inroad-agents/evals/live/scenarios.py
 
-Each person: an account and profile, one goal, two Ask Inroad turns (an
+Each person: an account and profile, one goal, two Ask IntroLee turns (an
 introduction, then a question) with every approval accepted, and one goal
 run: a hand-off for job seekers, an agents plan for founders. The report goes
 to inroad-agents/evals/reports/.

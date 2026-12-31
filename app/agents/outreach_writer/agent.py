@@ -70,7 +70,7 @@ async def write(
     hold: bool = False,
 ) -> Written:
     """Raises DraftRefused (with inroad-api's own words) when no message may be
-    written, NotSupported against an inroad-api without these routes."""
+    written, NotSupported against an intro-api without these routes."""
     brief = await api.outreach_brief(user_id, goal_id, person_id, sequence_index, angle=angle)
     schema = FounderMessage if brief["format"] == "founder" else Message
     prompt = _prompt(brief, sequence_index=sequence_index, angle=angle)

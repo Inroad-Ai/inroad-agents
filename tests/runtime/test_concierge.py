@@ -1,4 +1,4 @@
-"""An Ask Inroad turn: the model calls a tool over our data, every call shows
+"""An Ask IntroLee turn: the model calls a tool over our data, every call shows
 as live events, the answer streams in, and the thread remembers the turn.
 Approvals are taken once, and only by their owner."""
 

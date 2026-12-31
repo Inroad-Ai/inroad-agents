@@ -1,4 +1,4 @@
-"""Ask's tools over what the person already has in Inroad: read a goal's workspace, and
+"""Ask's tools over what the person already has in IntroLee: read a goal's workspace, and
 propose changes to it. A change names stored records only, its card is written from those
 records, and inroad-api makes it through the same service as the app's own button."""
 
@@ -63,7 +63,9 @@ REFUSALS = {
     "goal_not_found": "That goal is gone.",
     "not_for_this_goal": "This kind of goal does not have that.",
     "note_full": "The notes on that company are full.",
-    "left_out_full": "You have left out as many companies as Inroad can keep. Put some back first.",
+    "left_out_full": (
+        "You have left out as many companies as IntroLee can keep. Put some back first."
+    ),
 }
 
 
@@ -352,7 +354,7 @@ def workspace_tools(
             title, detail = f"Allow messages to {entry} again", "Removes it from do not contact."
         else:
             title = f"Never contact {entry}"
-            detail = "Inroad will refuse to send to it, from any of your goals."
+            detail = "IntroLee will refuse to send to it, from any of your goals."
         return await propose(gid, [action], title, detail, f"Done: {title.lower()}.")
 
     async def propose_cancel_emails(email_ids: list[str]) -> str:

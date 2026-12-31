@@ -1,7 +1,7 @@
 [project]
 name = "inroad-agents"
 version = "0.1.0"
-description = "Inroad agents: the super agent, its sub-agents and Ask Inroad"
+description = "IntroLee agents: the super agent, its sub-agents and Ask IntroLee"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",

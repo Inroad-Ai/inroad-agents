@@ -1,7 +1,7 @@
-"""A job search agents is asked to start (Ask Inroad, the daily review) runs
+"""A job search agents is asked to start (Ask IntroLee, the daily review) runs
 on a match run it opens in inroad-api, so it finds and saves what the fixed
 pipeline would and the web reads it in the same place. A search already
-running is left alone; an inroad-api without the route gets the older plan."""
+running is left alone; an intro-api without the route gets the older plan."""
 
 from __future__ import annotations
 
