@@ -31,6 +31,8 @@ class MissionContext:
     keys: Any = None
     # The run's allowance of live research, shared by its sessions.
     budget: Any = None
+    # Shows what a mission has found before it ends. None where nobody is watching.
+    on_found: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None
 
 
 @dataclass

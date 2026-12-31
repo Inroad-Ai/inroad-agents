@@ -89,7 +89,12 @@ async def goal_plan(
         "status": plan.status,
         "steps": service.steps_from(events),
         "summary": ended[-1].summary if ended else "",
-        "findings": await service.findings(db, user_id=user_id, goal_id=goal_id),
+        "findings": await service.findings(
+            db,
+            user_id=user_id,
+            goal_id=goal_id,
+            so_far=service.found_so_far(plan.status, events),
+        ),
     }
 
 

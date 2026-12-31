@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.session.agent import AGENT as RESEARCH_SESSION
 from app.catalog.base import MissionContext, MissionResult
-from app.catalog.plan import validate_plan
+from app.catalog.plan import PlanSpec, validate_plan
 from app.catalog.registry import CATALOG
 from app.connectors.base import ConnectorUnavailable
 from app.connectors.inroad_api.tools import InroadApi
@@ -101,22 +101,42 @@ def steps_from(events: list[Any]) -> list[dict[str, Any]]:
 
 
 MAX_FINDINGS = 20
-_FINDING_FIELDS = ("kind", "name", "quote", "url", "why", "title", "org", "domain")
+# How inroad-api names a run a person started by pressing a next step.
+PRESSED = "suggestion"
+_FINDING_FIELDS = ("kind", "name", "quote", "url", "why", "title", "org", "domain", "industry")
 
 
-async def findings(
-    db: AsyncSession, *, user_id: uuid.UUID, goal_id: uuid.UUID
-) -> list[dict[str, Any]]:
-    """What the goal's newest research found, as its screens show it: each once, with its
-    source."""
-    found = await repository.latest_findings(
-        db, user_id=user_id, goal_id=goal_id, agent=RESEARCH_SESSION.name
-    )
+def found_so_far(status: str, events: list[Any]) -> list[dict[str, Any]]:
+    """What a run has shown so far. A finished run saved its own; one that failed did not."""
+    if status not in ("running", "failed"):
+        return []
+    return [item for e in events if e.type == "results.found" for item in e.items]
+
+
+def _once(found: list[dict[str, Any]]) -> dict[tuple[Any, Any], dict[str, Any]]:
     first: dict[tuple[Any, Any], dict[str, Any]] = {}
     for item in found:
         shown = {k: item[k] for k in _FINDING_FIELDS if item.get(k)}
         first.setdefault((shown.get("name"), shown.get("quote")), shown)
-    return list(first.values())[:MAX_FINDINGS]
+    return first
+
+
+async def findings(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    goal_id: uuid.UUID,
+    so_far: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """What the goal's newest research found, as its screens show it: each once, with its
+    source. What a running plan has found `so_far` comes first; once saved, the saved one
+    says it, since only that has the company's own site."""
+    saved = await repository.latest_findings(
+        db, user_id=user_id, goal_id=goal_id, agent=RESEARCH_SESSION.name
+    )
+    # The order is the first one's, the words are the last one's.
+    shown = _once(so_far or []) | _once(saved)
+    return list(shown.values())[:MAX_FINDINGS]
 
 
 def _brief_text(brief: dict[str, Any]) -> str:
@@ -239,7 +259,7 @@ def _session_results(plan: Any, results: dict[str, MissionResult]) -> list[Missi
     ]
 
 
-def _session_line(plan: Any, results: dict[str, MissionResult]) -> str:
+def _session_counts(plan: Any, results: dict[str, MissionResult]) -> str:
     done = _session_results(plan, results)
     nouns = (
         ("companies", "company", "companies"),
@@ -251,7 +271,19 @@ def _session_line(plan: Any, results: dict[str, MissionResult]) -> str:
         n = sum(r.extra.get(key, 0) for r in done)
         if n:
             parts.append(f"{n} {one if n == 1 else many}")
-    return f" Web research also found {', '.join(parts)}." if parts else ""
+    return ", ".join(parts)
+
+
+def _session_line(plan: Any, results: dict[str, MissionResult]) -> str:
+    counts = _session_counts(plan, results)
+    return f" Web research also found {counts}." if counts else ""
+
+
+def _pressed_line(plan: Any, results: dict[str, MissionResult], status: str) -> str:
+    if status == "failed":
+        return "The research did not finish this time. Try again in a moment."
+    counts = _session_counts(plan, results)
+    return f"Found {counts}." if counts else "Nothing solid turned up for this step."
 
 
 async def _past(
@@ -453,6 +485,12 @@ async def execute(
                 trigger=trigger,
             )
         past, tried = await _past(db, user_id, goal_id)
+        pressed = (
+            trigger == PRESSED
+            and settings.research_sessions_enabled
+            and request is not None
+            and len(request) >= 8
+        )
         limit: Limit | None = None
         if journey == GENERAL:
             made = await plan_journey(
@@ -469,6 +507,14 @@ async def execute(
                 raise NotServed(made.limit or LIMITS["harm"])
             plan, planner, goal = made.plan, made.planner, made.goal
             tried += made.tried
+        elif pressed:
+            # The step is the whole plan. Planning around it took two model calls before the
+            # first search, and ran the goal's own search again; a review round still follows
+            # when little comes back.
+            objective = str(request)[:300]
+            tried.append(objective)
+            plan = validate_plan(PlanSpec(missions=sessions.session_missions([objective])))
+            planner = "next_step"
         else:
             plan, planner = await make_plan(
                 user_id,
@@ -530,6 +576,9 @@ async def execute(
             status, error_code = outcome_of(results, set())
             told = general_line(plan, results, limit) + _session_line(plan, results)
             outcome = told.strip() or "Nothing solid turned up this time. Research again later."
+        elif pressed:
+            status, error_code = outcome_of(results, set())
+            outcome = _pressed_line(plan, results, status)
         else:
             status, error_code = outcome_of(
                 results,
