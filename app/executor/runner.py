@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from dataclasses import replace
+from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,7 +58,8 @@ async def run_plan(
         inputs = [item for dep in mission.after for item in results[dep].items if dep in results]
         try:
             async with emitter.mission(mission.id, agent.name, agent.step_label(brief)) as progress:
-                result = await agent.run(ctx, brief, inputs)
+                watched = replace(ctx, on_found=partial(emitter.found, mission.id))
+                result = await agent.run(watched, brief, inputs)
                 progress.done(result.summary, result.sources)
             results[mission.id] = result
         except Exception as exc:  # noqa: BLE001 - one failed mission is recorded, the plan goes on

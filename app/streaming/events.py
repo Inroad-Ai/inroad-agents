@@ -95,6 +95,15 @@ class MissionFailed(_Event):
     duration_ms: int
 
 
+class ResultsFound(_Event):
+    """What a research session has just found on public pages, each with its quote and page,
+    so a person sees it while the session goes on."""
+
+    type: Literal["results.found"] = "results.found"
+    mission_id: str
+    items: list[dict[str, Any]]
+
+
 class BlockEvent(_Event):
     """One AskBlock the web already renders: text, items, plan or approval."""
 
@@ -157,6 +166,7 @@ Event = Annotated[
     | MissionStarted
     | MissionCompleted
     | MissionFailed
+    | ResultsFound
     | BlockEvent
     | ApprovalRequired
     | MemoryProposed

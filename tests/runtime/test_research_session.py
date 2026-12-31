@@ -85,6 +85,16 @@ def _script(findings: list[dict[str, Any]]) -> list[AIMessage]:
     ]
 
 
+@pytest.fixture(autouse=True)
+def _no_opening(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests script the model's own steps; test_research_opening.py covers the opening."""
+
+    async def skip(*args: Any) -> None:
+        return None
+
+    monkeypatch.setattr(session, "_open", skip)
+
+
 @pytest.fixture
 def model(monkeypatch: pytest.MonkeyPatch) -> Any:
     def use(script: list[AIMessage]) -> None:
