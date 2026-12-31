@@ -28,7 +28,7 @@ from app.core.deps import build_tools as build_connectors
 from app.core.logging import exception_fields
 from app.llm.errors import key_rejected, rate_limited
 from app.llm.factory import build_chat_model
-from app.llm.output import text_of
+from app.llm.output import answered_by, text_of
 from app.llm.registry import LLMNotConfigured, resolve
 from app.llm.roles import AgentRole
 from app.memory import repository as memory_repository
@@ -210,8 +210,8 @@ async def _run_turn(
                 {"messages": [HumanMessage(text, additional_kwargs=_names(attached or []))]},
                 {"configurable": {"thread_id": thread_id}, "recursion_limit": MAX_STEPS},
             )
-            await emitter.emit(TurnCompleted(usage={"model": f"{choice.provider}:{choice.model}"}))
             messages: list[Any] = final["messages"]
+            await emitter.emit(TurnCompleted(usage={"model": answered_by(messages[-1], choice)}))
     except LLMNotConfigured:
         await emitter.emit(ErrorEvent(code="llm_not_configured"))
         return None

@@ -4,8 +4,8 @@ assignment when they made one (bring your own key), else the platform default.""
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from dataclasses import dataclass, field, replace
+from typing import Literal, Protocol, get_args
 
 from pydantic import SecretStr
 
@@ -23,6 +23,8 @@ class ModelChoice:
     model: str
     api_key: SecretStr = field(repr=False)
     source: Literal["platform", "user"]
+    # Tried in order when this one fails. Always empty for a user's own key.
+    fallbacks: tuple[ModelChoice, ...] = ()
 
     def __str__(self) -> str:
         return f"{self.provider}:{self.model} ({self.source})"
@@ -39,26 +41,31 @@ class NoUserKeys:
         return None
 
 
-_PLATFORM_KEYS = {
-    "openai": "openai_api_key",
-    "gemini": "gemini_api_key",
-    "groq": "groq_api_key",
-    "modelscope": "modelscope_api_key",
-}
-
-
-def platform_choice(role: AgentRole | None = None) -> ModelChoice:
-    provider = settings.platform_llm_provider
-    key: SecretStr = getattr(settings, _PLATFORM_KEYS[provider])
+def _on_platform_key(provider: LLMProvider, model: str = "") -> ModelChoice | None:
+    """The platform's choice on one provider, or None when it has no key."""
+    key: SecretStr = getattr(settings, f"{provider}_api_key")
     if not key.get_secret_value():
-        raise LLMNotConfigured(f"No platform key for {provider}")
-    role_model = getattr(settings, f"platform_model_{role.name.lower()}", "") if role else ""
+        return None
     return ModelChoice(
         provider=provider,
-        model=role_model or settings.platform_llm_model,
+        model=model or getattr(settings, f"{provider}_model"),
         api_key=key,
         source="platform",
     )
+
+
+def platform_choice(role: AgentRole | None = None) -> ModelChoice:
+    """The selected provider, with the others that have a key behind it. When the
+    selected one has no key, the first of the others takes its place."""
+    selected = settings.platform_llm_provider
+    role_model = getattr(settings, f"platform_model_{role.name.lower()}", "") if role else ""
+    choices = [_on_platform_key(selected, role_model or settings.platform_llm_model)]
+    if settings.platform_llm_fallback:
+        choices += [_on_platform_key(p) for p in get_args(LLMProvider) if p != selected]
+    usable = [c for c in choices if c]
+    if not usable:
+        raise LLMNotConfigured(f"No platform key for {selected}")
+    return replace(usable[0], fallbacks=tuple(usable[1:]))
 
 
 async def resolve(user_id: uuid.UUID, role: AgentRole, resolver: KeyResolver) -> ModelChoice:
