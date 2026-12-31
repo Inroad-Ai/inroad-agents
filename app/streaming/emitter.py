@@ -19,6 +19,7 @@ from app.streaming.events import (
     MissionCompleted,
     MissionFailed,
     MissionStarted,
+    ResultsFound,
     ToolCompleted,
     ToolFailed,
     ToolProgress,
@@ -73,6 +74,9 @@ class Emitter:
                 logger.warning(
                     "streaming.emit_failed", extra={"extra_fields": exception_fields(exc)}
                 )
+
+    async def found(self, mission_id: str, items: list[dict[str, Any]]) -> None:
+        await self.emit(ResultsFound(mission_id=mission_id, items=items))
 
     @asynccontextmanager
     async def tool(self, name: str, label: str, args_summary: str) -> AsyncIterator[_Outcome]:

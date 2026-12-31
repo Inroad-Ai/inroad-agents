@@ -2,8 +2,9 @@
 our own data. Whatever the model says is checked by code: a finding is kept only when its
 page was read in this session and its quote is on that page, and a company is saved only
 with its own website (site.py). What is kept is saved where the journey reads it, and the
-public facts join the shared pool. Findings are reported as they are found, so a model
-that goes down costs only what it had not reported yet."""
+public facts join the shared pool. Findings are reported, and shown to the person, as they
+are found: a slow page delays nobody, and a model that goes down costs only what it had not
+reported yet."""
 
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from langchain_core.messages import (
     BaseMessage,
     HumanMessage,
     SystemMessage,
+    ToolCall,
     ToolMessage,
 )
 from langchain_core.runnables import Runnable
@@ -40,6 +42,10 @@ from app.prompts.loader import load_prompt
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 12
+# Pages of the first search read side by side before the model plans anything. One that
+# takes longer is left for the model to read itself: sourcing keeps it once it is read.
+OPENING_READS = 4
+OPENING_READ_SECONDS = 8.0
 # What the model is shown of a page; the whole page is kept to check quotes against.
 SHOWN_CHARS = 5000
 # Where a journey keeps what a session found. A job search goal shows only what its own
@@ -209,6 +215,10 @@ def _same_page(url: str) -> str:
     return url.strip().rstrip("/").replace("://www.", "://", 1)
 
 
+def _goal_text(goal: dict[str, Any]) -> str:
+    return json.dumps({k: goal.get(k) for k in ("journey", "title", "intent")})[:2000]
+
+
 async def _model(ctx: MissionContext) -> BaseChatModel:
     return build_chat_model(await resolve(ctx.user_id, AgentRole.READER, ctx.keys))
 
@@ -218,9 +228,10 @@ class _Session:
         self.ctx = ctx
         self.budget: RunBudget = ctx.budget or RunBudget()
         self.pages: dict[str, str] = {}
-        # The addresses a search returned: the only ones a page may be read at.
-        self.urls: set[str] = set()
+        # The addresses a search returned, best first: the only ones a page may be read at.
+        self.urls: dict[str, None] = {}
         self.reported: list[dict[str, Any]] = []
+        self.shown: set[tuple[str, str]] = set()
         self.done = False
         self.site_searches = MAX_SITE_SEARCHES
         self.stopped_early = False
@@ -235,7 +246,7 @@ class _Session:
             return "Live web search is not available right now. Use our own data."
         self.budget.web_ok += 1
         results = found.get("results", [])[:8]
-        self.urls |= {r["url"] for r in results}
+        self.urls |= dict.fromkeys(r["url"] for r in results)
         lines = [
             f"{i}. {r.get('title') or ''} | {r['url']} | {(r.get('description') or '')[:200]}"
             for i, r in enumerate(results, start=1)
@@ -288,7 +299,21 @@ class _Session:
             if raw not in self.reported:
                 self.reported.append(raw)
         self.done = done
+        await self.show()
         return "Reported." if done else "Saved. Carry on, and do not report these again."
+
+    async def show(self) -> None:
+        """Shows the person what is solid so far, each finding once. A company whose own site
+        is not found yet is shown all the same: it is true, and only saving it needs a site."""
+        if self.ctx.on_found is None:
+            return
+        solid = _for_goal(
+            str(self.ctx.goal.get("journey") or ""), ground(self.reported, self.pages)
+        )
+        new = [f for f in solid if (_squash(f.name), f.url) not in self.shown]
+        self.shown |= {(_squash(f.name), f.url) for f in new}
+        if new:
+            await self.ctx.on_found([f.model_dump(exclude_none=True) for f in new])
 
     async def own_site(self, f: Finding, look_up: bool) -> str | None:
         """The website of the company in `f`, never the site that only wrote about it. A
@@ -381,10 +406,77 @@ async def _reply(
             await asyncio.sleep(RETRY_WAIT_SECONDS * session.model_errors)
 
 
-async def _loop(model: BaseChatModel, session: _Session, system: str, objective: str) -> None:
+async def _open(model: BaseChatModel, session: _Session, objective: str) -> str | None:
+    """Searches for the objective in its own words and reads the best pages side by side,
+    each reported on its own, so the first results wait for neither the model's plan nor the
+    slowest page. Returns what the model is told was done, or None when nothing was."""
+    query = objective[:200]
+    try:
+        listed = await session.web_search(query)
+    except Exception as exc:  # noqa: BLE001 - the model still searches for itself
+        logger.warning("session.opening_failed", extra={"extra_fields": exception_fields(exc)})
+        return None
+    urls = [u for u in session.urls if plain_url(u)][:OPENING_READS]
+    if not urls:
+        return None
+    system = load_prompt(
+        "research_page", objective=objective, goal=_goal_text(session.ctx.goal)
+    ).text
+    await asyncio.gather(*(_read_out(model, session, system, url) for url in urls))
+    return load_prompt(
+        "research_opening",
+        query=query,
+        results=listed,
+        pages="\n".join(f"- {url}" for url in session.pages) or "none",
+        reported="\n".join(f"- {f.get('name')}" for f in session.reported) or "nothing yet",
+    ).text
+
+
+async def _read_out(model: BaseChatModel, session: _Session, system: str, url: str) -> None:
+    """Reads one page and reports what it gives. A page that fails costs only itself."""
+    report = next(t for t in session.tools() if t.name == "report")
+    try:
+        text = await asyncio.wait_for(session.read_page(url), OPENING_READ_SECONDS)
+        if url not in session.pages:
+            return
+        reply = await model.bind_tools([report]).ainvoke(
+            [SystemMessage(system), HumanMessage(f"PAGE {url}\n{text}")]
+        )
+        for call in reply.tool_calls:
+            if call["name"] == report.name:
+                await report.ainvoke({**call["args"], "done": False})
+    except Exception as exc:  # noqa: BLE001 - the other pages, and the loop, go on
+        logger.warning("session.page_failed", extra={"extra_fields": exception_fields(exc)})
+
+
+async def _use(tools: dict[str, StructuredTool], call: ToolCall) -> ToolMessage:
+    tool = tools.get(call["name"])
+    try:
+        content = await tool.ainvoke(call["args"]) if tool else "Unknown tool."
+    except ValidationError as exc:
+        # The model's own arguments: saying which field is wrong lets it call again.
+        fields = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:3]
+        )
+        logger.warning("session.tool_args", extra={"extra_fields": {"tool": call["name"]}})
+        content = f"Those arguments were not valid ({fields}). Fix them and call again."
+    except Exception as exc:  # noqa: BLE001 - the model is told, the session goes on
+        logger.warning(
+            "session.tool_failed",
+            extra={"extra_fields": {"tool": call["name"], **exception_fields(exc)}},
+        )
+        content = "That tool failed. Carry on without it."
+    return ToolMessage(content=str(content), tool_call_id=call["id"])
+
+
+async def _loop(
+    model: BaseChatModel, session: _Session, system: str, objective: str, opening: str | None
+) -> None:
     tools = {t.name: t for t in session.tools()}
     bound = model.bind_tools(list(tools.values()))
     messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(objective)]
+    if opening:
+        messages.append(HumanMessage(opening))
     calls_left = LLMBudget(MAX_STEPS)
     while not session.done:
         try:
@@ -399,24 +491,8 @@ async def _loop(model: BaseChatModel, session: _Session, system: str, objective:
         messages.append(reply)
         if not getattr(reply, "tool_calls", None):
             return
-        for call in reply.tool_calls:
-            tool = tools.get(call["name"])
-            try:
-                content = await tool.ainvoke(call["args"]) if tool else "Unknown tool."
-            except ValidationError as exc:
-                # The model's own arguments: saying which field is wrong lets it call again.
-                fields = "; ".join(
-                    f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:3]
-                )
-                logger.warning("session.tool_args", extra={"extra_fields": {"tool": call["name"]}})
-                content = f"Those arguments were not valid ({fields}). Fix them and call again."
-            except Exception as exc:  # noqa: BLE001 - the model is told, the session goes on
-                logger.warning(
-                    "session.tool_failed",
-                    extra={"extra_fields": {"tool": call["name"], **exception_fields(exc)}},
-                )
-                content = "That tool failed. Carry on without it."
-            messages.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
+        # Side by side: several pages asked for at once are read at once. Kept in the order asked.
+        messages += await asyncio.gather(*(_use(tools, call) for call in reply.tool_calls))
 
 
 def _match(finding: Finding) -> dict[str, Any]:
@@ -533,10 +609,12 @@ async def run(ctx: MissionContext, brief: Brief, inputs: list[dict[str, Any]]) -
     prompt = load_prompt(
         "research_session",
         objective=brief.objective,
-        goal=json.dumps({k: ctx.goal.get(k) for k in ("journey", "title", "intent")})[:2000],
+        goal=_goal_text(ctx.goal),
         profile=json.dumps({k: ctx.profile[k] for k in PROFILE_FIELDS if k in ctx.profile})[:1500],
     )
-    await _loop(await _model(ctx), session, prompt.text, brief.objective)
+    model = await _model(ctx)
+    opening = await _open(model, session, brief.objective)
+    await _loop(model, session, prompt.text, brief.objective, opening)
     grounded, why = _ground(session.reported, session.pages)
     kept = await _settle(session, grounded)
     await _pool(ctx, kept)
