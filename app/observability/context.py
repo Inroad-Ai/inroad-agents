@@ -87,7 +87,8 @@ _identities: OrderedDict[uuid.UUID, tuple[str | None, str | None]] = OrderedDict
 
 
 def remember_identity(user_id: uuid.UUID, user: object) -> None:
-    """Name and email from the user context inroad-api sends (`user` block)."""
+    """Name and email from the user context inroad-api sends (`user` block). An account
+    with no name is remembered too: that is not the same as never looked up."""
     if not config.langsmith_enabled or not isinstance(user, dict):
         return
     name, email = user.get("name"), user.get("email")
@@ -95,8 +96,8 @@ def remember_identity(user_id: uuid.UUID, user: object) -> None:
         name if isinstance(name, str) and name else None,
         email if isinstance(email, str) and email else None,
     )
-    if identity == (None, None):
-        return
+    if identity == (None, None) and "name" not in user:
+        return  # the block told us nothing
     _identities[user_id] = identity
     _identities.move_to_end(user_id)
     while len(_identities) > _IDENTITY_LIMIT:
@@ -104,6 +105,10 @@ def remember_identity(user_id: uuid.UUID, user: object) -> None:
     job = current_job.get()
     if job is not None and job.user_id == user_id:
         job.user_name, job.user_email = identity
+
+
+def identity_known(user_id: uuid.UUID) -> bool:
+    return user_id in _identities
 
 
 def identity_of(user_id: uuid.UUID | None) -> tuple[str | None, str | None]:

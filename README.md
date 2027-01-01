@@ -35,7 +35,7 @@ uv run arq app.jobs.worker.WorkerSettings
 - `OPENAI_API_KEY` (or another provider's) is the platform default model. Users can bring their
   own key per agent role through introlee-api.
 - `LANGSMITH_ENABLED` and `LANGSMITH_API_KEY` turn on the record of agent work that the admin
-  console shows. Its caller, inroad-admin, needs its own entry in `SERVICE_AUTH_TRUSTED_ISSUERS`.
+  console shows (without its text when the person's name is not known). Its caller, inroad-admin, needs its own entry in `SERVICE_AUTH_TRUSTED_ISSUERS`.
 
 ## Test
 

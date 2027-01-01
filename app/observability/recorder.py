@@ -4,6 +4,7 @@ on its own (tests, scripts) behaves exactly as before."""
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import logging
@@ -11,6 +12,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from contextvars import Context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, ParamSpec, TypeVar
@@ -24,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+IDENTITY_SECONDS = 5.0
+_lookups: set[asyncio.Task[None]] = set()
 
 
 @dataclass
@@ -66,6 +71,7 @@ def _now() -> datetime:
 def _job_fields(job: Job) -> dict[str, Any]:
     return {
         "job_id": job.id,
+        "job_kind": job.kind,
         "user_id": job.user_id,
         "user_name": job.user_name,
         "user_email": job.user_email,
@@ -271,6 +277,35 @@ def skipped(kind: str, name: str, *, mission_id: str | None = None, reason: str 
     )
 
 
+def _learn_identity(arguments: dict[str, Any], user_id: uuid.UUID | None) -> None:
+    """Asks whose work this is, beside the job: many jobs never read the person's context
+    themselves, and no text is recorded while their name is unknown (langsmith_write.py).
+    The job never waits for it."""
+    capability = arguments.get("capability") or getattr(arguments.get("body"), "capability", None)
+    if user_id is None or not capability or not active():
+        return
+    # An empty context, so the lookup is not recorded as a step of the job.
+    task = asyncio.create_task(_look_up(user_id, capability), context=Context())
+    _lookups.add(task)
+    task.add_done_callback(_lookups.discard)
+
+
+async def _look_up(user_id: uuid.UUID, capability: str) -> None:
+    try:
+        from app.core.deps import build_tools  # the connectors import this module
+
+        tools = build_tools(capability)
+        try:
+            async with asyncio.timeout(IDENTITY_SECONDS):
+                await tools.api.context(user_id)  # remembers the identity
+        finally:
+            await tools.aclose()
+    except Exception as exc:  # noqa: BLE001 - the record then leaves the text out
+        logger.warning(
+            "observability.identity_unknown", extra={"extra_fields": exception_fields(exc)}
+        )
+
+
 def observed_job(
     kind: str,
     describe: Callable[[dict[str, Any]], JobSpec],
@@ -295,6 +330,7 @@ def observed_job(
                     extra={"extra_fields": {"job": kind, **exception_fields(exc)}},
                 )
                 return await fn(*args, **kwargs)
+            _learn_identity(bound.arguments, spec.user_id)
             async with job(kind, spec) as handle:
                 value = await fn(*args, **kwargs)
                 handle.output = value if _plain(value) else None

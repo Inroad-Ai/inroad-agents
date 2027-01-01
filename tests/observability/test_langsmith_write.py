@@ -213,7 +213,9 @@ async def test_a_name_learned_after_the_job_began_is_taken_out_of_its_input(sent
 
 
 async def test_emails_and_phone_numbers_of_anyone_are_taken_out(sent: _Sent) -> None:
-    async with job("intake", JobSpec(user_id=None, input={"answer": "bo@example.com"})) as top:
+    nameless = uuid.uuid4()
+    remember_identity(nameless, {"name": None})
+    async with job("intake", JobSpec(user_id=nameless, input={"answer": "bo@example.com"})) as top:
         await _model(AIMessage("Call +44 20 7946 0958")).ainvoke("I am at bo@example.com")
         top.output = {"contact": {"found": "+44 (0)20 7946 0958", "title": "CTO"}}
     sent.wait()
@@ -267,8 +269,11 @@ async def test_attached_files_and_pictures_are_left_out(sent: _Sent) -> None:
 
 async def test_a_model_call_carries_tokens_cost_price_name_and_tools(sent: _Sent) -> None:
     now = datetime.now(UTC)
+    nameless = uuid.uuid4()
+    remember_identity(nameless, {"name": None})  # text goes only for a known person
     row = {
         **callback.context_fields(),
+        "user_id": nameless,
         "id": uuid.uuid4(), "created_at": now, "role": "writer", "provider": "gemini",
         "model": "gemini-3.5-flash-lite", "key_source": "platform", "prompt_name": "concierge",
         "prompt_version": "v1", "input_tokens": 100, "output_tokens": 20, "cached_tokens": 40,

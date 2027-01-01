@@ -8,11 +8,20 @@ import re
 from typing import Any
 
 NAME, EMAIL, PHONE = "[name]", "[email]", "[phone]"
+NOT_KNOWN = "[left out: the person's name was not known]"
 FILE_LEFT_OUT = "[file content left out]"
 PICTURE_LEFT_OUT = "[picture left out]"
 # The look-behind starts a match only where a word starts, so long text stays fast.
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE = re.compile(r"(?<![\w+])\+\d[\d ().-]{7,}\d")
+_PHONE = re.compile(
+    r"(?<![\w+])\+\d[\d ().-]{7,}\d"  # international
+    # Local forms. Never part of a longer word or number, so dates, ids and money stay.
+    r"|(?<![\w+.,/$#-])(?:"
+    r"\(\d{3}\)[ .-]?\d{3}[ .-]\d{4}"  # (415) 555-0132
+    r"|\d{3}([.-])\d{3}\1\d{4}"  # 415-555-0132
+    r"|0(?=[1-9])(?:[ -]?\d){9,10}"  # 0300 1234567, 020 7946 0958
+    r")(?![\w-]|[.,]\d)"
+)
 # A part of a name shorter than this ("Al") would hit too much other text.
 MIN_NAME = 3
 _FILE_ID = re.compile(r"^f\d+$")
@@ -61,7 +70,7 @@ def _replace(value: Any, pattern: re.Pattern[str]) -> Any:
 
 
 def without_contacts(value: Any) -> Any:
-    """Every email and international phone number, whoever they belong to."""
+    """Every email and phone number, whoever they belong to."""
     if isinstance(value, str):
         return _PHONE.sub(PHONE, _EMAIL.sub(EMAIL, value))
     if isinstance(value, dict):

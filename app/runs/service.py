@@ -65,13 +65,16 @@ async def start(
         goal_intent_version=None,
     )
     await db.commit()
+    # Passed only when set: a worker still on the older code does not know it.
+    chat = chat_thread()
+    parent: dict[str, Any] = {"parent_thread_id": chat} if chat else {}
     await arq.enqueue_job(
         "run_plan_job",
         str(plan.id),
         str(user_id),
         Capability.wrap(capability),
         request,
-        parent_thread_id=chat_thread(),
+        **parent,
         _job_id=f"plan:{plan.id}",
     )
     return plan.id

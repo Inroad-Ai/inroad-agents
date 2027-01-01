@@ -5,7 +5,8 @@ so a job is one trace. repository.py turns the runs back into rows for the admin
 Off unless LANGSMITH_ENABLED is set, and only in the environments listed in LANGSMITH_ENVS.
 Before a run leaves, secret fields are hidden and the person's name, emails and phone
 numbers are taken out (private.py); their user id stays, which is how the admin console
-finds the name.
+finds the name. While the name is not known it cannot be taken out, so the run keeps its
+times, model, tokens, cost and status and a marker replaces its text.
 
 Sending happens on one thread of our own and LangSmith's background threads. It never
 runs on the event loop, and a failure is logged and never reaches the agent."""
@@ -25,7 +26,14 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, Literal
 
-from langchain_core.messages import convert_to_openai_messages, messages_from_dict
+from langchain_core.messages import (
+    AIMessage,
+    SystemMessage,
+    convert_to_openai_messages,
+    message_to_dict,
+    messages_from_dict,
+    messages_to_dict,
+)
 from langsmith import Client
 
 from app.core.logging import exception_fields
@@ -33,8 +41,8 @@ from app.core.settings import settings
 from app.observability import redact
 from app.observability.config import config
 from app.observability.content import answer_text
-from app.observability.context import identity_of
-from app.observability.private import without_contacts, without_person
+from app.observability.context import identity_known, identity_of
+from app.observability.private import NOT_KNOWN, without_contacts, without_person
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +57,8 @@ _SECRET = re.compile(
     r"access[_-]token|refresh[_-]token|id[_-]token|token|capability|phone|phone[_-]?number)$",
     re.IGNORECASE,
 )
+# Our own error codes and exception class names, never a sentence.
+_CODE = re.compile(r"[\w.]+(: [\w.]+)?")
 RunType = Literal["chain", "tool", "llm"]
 _RUN_TYPES: dict[str, RunType] = {"tool": "tool", "data_call": "tool", "approval": "tool"}
 # LangSmith's names for our providers, which it uses to find a model's price.
@@ -233,7 +243,8 @@ class LangSmithWriter:
 
     def _open(self, row: dict[str, Any]) -> None:
         run = self._place(row["id"], row["parent_id"], row)
-        run.unnamed = bool(row.get("user_id")) and not row["ended_at"] and not _names(row)[0]
+        run.unnamed = not row["ended_at"] and not _may_send(row)
+        shown = _withheld(row)
         self._runs[row["id"]] = run
         while len(self._runs) > MAX_OPEN:
             self._runs.popitem(last=False)
@@ -243,8 +254,8 @@ class LangSmithWriter:
             row["id"],
             name=_step_name(row),
             run_type=_RUN_TYPES.get(row["kind"], "chain"),
-            inputs={} if run.unnamed else _clean(row, _as_dict(row["input"], "input")),
-            metadata=_step_metadata(row),
+            inputs={} if run.unnamed else _clean(row, _as_dict(shown["input"], "input")),
+            metadata=_step_metadata(shown),
             tags=[row["kind"]] + (["skipped"] if row["status"] == "skipped" else []),
             start_time=row["started_at"],
             **ended,
@@ -256,12 +267,11 @@ class LangSmithWriter:
             logger.warning("observability.langsmith_step_lost")
             return
         run.row = {**run.row, **fields}
-        output = fields["output"]
-        if output is None and run.answer:
+        if fields["output"] is None and run.answer:
             # A chat turn returns nothing: what it told the person is its last answer,
             # which is also what the admin console shows.
-            output = {"answer": run.answer}
-            run.row["output"] = output
+            run.row["output"] = {"answer": run.answer}
+        shown = _withheld(run.row)
         self._get_client().update_run(
             step_id,
             trace_id=run.trace_id,
@@ -273,18 +283,19 @@ class LangSmithWriter:
             start_time=run.row["started_at"],
             end_time=fields["ended_at"],
             **self._input_that_waited(run),
-            outputs=_clean(run.row, _as_dict(output, "output")),
-            error=fields["error"],
-            extra={"metadata": _clean_metadata(run.row, _step_metadata(run.row))},
+            outputs=_clean(run.row, _as_dict(shown["output"], "output")),
+            error=shown["error"],
+            extra={"metadata": _clean_metadata(run.row, _step_metadata(shown))},
         )
 
     def _input_that_waited(self, run: _Run) -> dict[str, Any]:
         if not run.unnamed:
             return {}
-        return {"inputs": _clean(run.row, _as_dict(run.row["input"], "input"))}
+        return {"inputs": _clean(run.row, _as_dict(_withheld(run.row)["input"], "input"))}
 
     def _call(self, row: dict[str, Any]) -> None:
         run = self._place(row["id"], row["step_id"], row)
+        row = _withheld_call(row)
         failed = row["status"] != "ok"
         if not failed:
             self._remember_answer(run, row)
@@ -359,6 +370,43 @@ def _as_dict(value: Any, key: str) -> dict[str, Any]:
 def _names(row: dict[str, Any]) -> tuple[str | None, str | None]:
     name, email = identity_of(row.get("user_id"))
     return row.get("user_name") or name, row.get("user_email") or email
+
+
+def _may_send(row: dict[str, Any]) -> bool:
+    """Whether the row's text may leave: only once we know what name to take out of it."""
+    user_id = row.get("user_id")
+    if user_id is None:
+        # Intake and calls outside a job say nothing of who. Only eval people are made up.
+        return row.get("job_kind") == "planner_eval"
+    return bool(row.get("user_name") or row.get("user_email")) or identity_known(user_id)
+
+
+def _withheld(row: dict[str, Any]) -> dict[str, Any]:
+    """A step's row as it may be sent."""
+    if _may_send(row):
+        return row
+    out = dict(row)
+    for side in ("input", "output"):
+        if out.get(side) is not None:
+            out[side] = {"left_out": NOT_KNOWN}
+    if out.get("goal_title"):
+        out["goal_title"] = NOT_KNOWN
+    out["meta"] = None
+    if out.get("error") and not _CODE.fullmatch(out["error"]):
+        out["error"] = NOT_KNOWN
+    return out
+
+
+def _withheld_call(row: dict[str, Any]) -> dict[str, Any]:
+    """A model call's row as it may be sent."""
+    if _may_send(row):
+        return row
+    return {
+        **row,
+        "input": messages_to_dict([SystemMessage(NOT_KNOWN)]) if row["input"] else None,
+        "output": message_to_dict(AIMessage(NOT_KNOWN)) if row["output"] else None,
+        "tools": None,
+    }
 
 
 def _clean(row: dict[str, Any], value: dict[str, Any]) -> dict[str, Any]:

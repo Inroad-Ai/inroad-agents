@@ -15,7 +15,12 @@ from app.llm.roles import AgentRole
 from app.observability import repository
 from app.observability.content import _text
 from app.observability.langsmith_write import hide_secrets
-from app.observability.private import FILE_LEFT_OUT, PICTURE_LEFT_OUT, without_contacts
+from app.observability.private import (
+    FILE_LEFT_OUT,
+    NOT_KNOWN,
+    PICTURE_LEFT_OUT,
+    without_contacts,
+)
 from app.observability.repository import Row
 
 AT_ONCE = 8
@@ -68,8 +73,11 @@ async def load(*, since: datetime, limit: int, thread_id: str | None) -> Found:
             return _turn(job, await repository.full_calls(job.id))
 
     turns = await asyncio.gather(*map(one, named))
-    kept = [t for t in turns if not _used_file(t)]
-    return Found(kept, unnamed=len(finished) - len(named), with_file=len(turns) - len(kept))
+    # A call made before the name was known holds only the marker.
+    readable = [t for t in turns if NOT_KNOWN not in _json(t.messages)]
+    kept = [t for t in readable if not _used_file(t)]
+    unnamed = len(finished) - len(named) + len(turns) - len(readable)
+    return Found(kept, unnamed=unnamed, with_file=len(readable) - len(kept))
 
 
 def _used_file(turn: Turn) -> bool:
