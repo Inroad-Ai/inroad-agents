@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from app.agents.fit_judge.agent import ELSEWHERE, Brief, run, score
+from app.agents.fit_judge.agent import ELSEWHERE, Brief, level_fits, run, score
 from app.catalog.base import MissionContext
 
 BRIEF = Brief(target_roles=["Data Scientist"])
@@ -90,6 +90,79 @@ def test_seniority_follows_inroad_apis_rule(title, years, fits):
     profile = {"location": "Berlin, DE", "work_preference": ["onsite"], "experience_years": years}
     brief = Brief(target_roles=["Data Scientist", "Data Science"])
     assert (score(role, brief, profile)[0] > 0) is fits
+
+
+@pytest.mark.parametrize(
+    ("title", "years", "targets", "fits"),
+    [
+        ("Experienced Data Analyst", 1.0, ["Data Analyst"], False),
+        ("Experienced Data Analyst", 2.5, ["Data Analyst"], True),
+        ("Snr Data Analyst", 1.0, ["Data Analyst"], False),
+        ("Snr Data Analyst", 5.0, ["Data Analyst"], True),
+        ("Data Analyst Team Leader", 1.0, ["Data Analyst"], False),
+        ("Data Analyst Team Leader", 5.0, ["Data Analyst"], True),
+        ("Retail Team Leader", 1.0, ["Retail Team Leader"], True),  # they asked for it
+        ("Lead Generation Assistant", 1.0, ["Marketing Assistant"], True),  # not a lead role
+        ("Lead Data Analyst", 1.0, ["Data Analyst"], False),
+        ("Staff Nurse", 4.0, ["Registered Nurse"], True),  # the ordinary grade for a nurse
+        ("Staff Engineer", 4.0, ["Software Engineer"], False),
+    ],
+)
+def test_a_title_above_their_level_is_not_theirs(title, years, targets, fits):
+    assert level_fits(title, {"experience_years": years, "target_roles": targets}) is fits
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Data Analyst Manager",
+        "Manager of Data Analytics",
+        "Data Analytics and Insights Manager",
+        "Business Intelligence Manager",
+    ],
+)
+@pytest.mark.parametrize("years", [1.0, 5.0, None])
+def test_managing_analysts_is_not_an_analyst_job(title, years):
+    profile = {"experience_years": years, "target_roles": ["Data Analyst"]}
+    assert not level_fits(title, profile)
+    assert level_fits(title, {"experience_years": 5.0, "target_roles": [title]})
+
+
+@pytest.mark.parametrize(
+    ("target", "title", "fits"),
+    [
+        ("Store Manager", "Store Manager, Lahore", True),
+        ("Account Manager", "Senior Account Manager, Retail", True),
+        ("Account Manager", "Engineering Manager - Account Verification", False),
+        ("Product Manager", "Group Product Manager, Finance Technology", True),
+        ("Senior Product Manager", "Product Manager, Growth", True),
+        ("QA Manager", "QA Manager, Mobile Apps", True),
+        ("Product Manager", "Engineering Manager, Product", False),
+        ("Product Manager", "QA Manager, Payments", False),
+        ("Product Designer", "Product Manager, Design", False),
+    ],
+)
+def test_a_manager_job_is_theirs_only_when_the_title_names_it(target, title, fits):
+    assert level_fits(title, {"experience_years": 5.0, "target_roles": [target]}) is fits
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Experienced Data Analyst",
+        "Senior Data Analyst",
+        "Snr Data Analyst",
+        "Lead Data Analyst",
+        "Staff Data Analyst",
+        "Head of Data",
+        "Data Analyst Team Leader",
+    ],
+)
+def test_only_junior_targets_mean_starting_out_when_no_work_is_dated(title):
+    junior = {"experience_years": None, "target_roles": ["Junior Data Analyst"]}
+    mixed = {"experience_years": None, "target_roles": ["Junior Data Analyst", "Data Analyst"]}
+    assert not level_fits(title, junior)
+    assert level_fits(title, mixed)
 
 
 def test_a_uk_location_is_great_britain_as_postings_say():
