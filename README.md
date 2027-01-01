@@ -10,7 +10,7 @@
 Website: [introlee.com](https://introlee.com)
 
 IntroLee's agent system: the super agent behind every goal, its sub-agents, and Ask IntroLee.
-Design: [agents service architecture](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/services/agents.md) and [ADR 0013](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/decisions/0013-agents-service-plan-execute-critique.md).
+Design: [agents service architecture](https://github.com/Introlee/introlee-docs/blob/main/docs/architecture/services/agents.md) and [ADR 0013](https://github.com/Introlee/introlee-docs/blob/main/docs/decisions/0013-agents-service-plan-execute-critique.md).
 
 ## Run locally
 
