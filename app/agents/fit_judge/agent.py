@@ -98,11 +98,26 @@ def is_left_out(item: dict[str, Any], profile: dict[str, Any] | None) -> bool:
 # Copied from inroad-api's match_fit (seniority_fit, role_fit): agent matches
 # must pass the same rules Today applies, or they never show there.
 _JUNIOR = re.compile(r"\b(junior|jr\.?|intern|internship|graduate|entry[- ]level|trainee)\b", re.I)
-_SENIOR = re.compile(r"\b(senior|sr\.?|lead)\b", re.I)
-_STAFF = re.compile(r"\b(staff|principal|head of|director|vp|vice president|chief)\b", re.I)
-_MANAGES = re.compile(
-    r"\b(engineering|software|development|data|design|team)\s+manager\b|\bmanager,", re.I
+_SENIOR = re.compile(r"\b(senior|sr\.?|snr\.?|lead(?!\s+gen))\b", re.I)
+_TEAM_LEADER = re.compile(r"\bteam\s+(?:leader|manager)\b", re.I)
+_EXPERIENCED = re.compile(r"\bexperienced\b", re.I)
+# A staff nurse or staff accountant is the ordinary qualified grade.
+_STAFF = re.compile(
+    r"\b(staff(?!\s+(?:nurse|midwife|accountant|pharmacist|physician|physiotherapist|therapist|"
+    r"radiographer|teacher)\b)|principal|head of|director|vp|vice president|chief)\b",
+    re.I,
 )
+_MANAGES = re.compile(
+    r"\b(engineering|software|development|data|design|team|analytics|analysis|insights?|"
+    r"intelligence|bi|reporting)\s+manager\b|\bmanager,|"
+    r"\bmanager\s+of\s+(?:data|analytics|engineering|software|development|design|insights?)\b",
+    re.I,
+)
+_MANAGES_THEM = re.compile(
+    r"\b(analysts?|engineers?|developers?|designers?|scientists?)\s+manager\b", re.I
+)
+# A job of its own, not a step up: "Product Manager, Payments" is what a product manager wants.
+_MANAGER_JOBS = re.compile(r"\b(product|qa)\s+manager\b", re.I)
 
 
 def senior_level(title: str) -> str | None:
@@ -117,15 +132,42 @@ def level_fits(title: str, profile: dict[str, Any] | None) -> bool:
     if profile is None:
         return True
     years = profile.get("experience_years")
-    # Unlike inroad-api, unknown years do not drop a staff-level title.
-    if _STAFF.search(title) and years is not None and years < 7:
+    targets = profile.get("target_roles") or []
+    # With no dated work, only junior targets say the person is starting out.
+    starting = years < 2 if years is not None else _all_junior(targets)
+    # Unlike inroad-api, unknown years alone do not drop a staff-level title.
+    if _STAFF.search(title) and (starting or (years is not None and years < 7)):
         return False
     if _JUNIOR.search(title) and years is not None and years >= 3:
         return False
-    if _SENIOR.search(title) and years is not None and years < 3:
+    if _SENIOR.search(title) and (starting or (years is not None and years < 3)):
         return False
-    targets = profile.get("target_roles") or []
-    return not (_MANAGES.search(title) and not any(_MANAGES.search(r) for r in targets))
+    if _EXPERIENCED.search(title) and starting:
+        return False
+    if _TEAM_LEADER.search(title) and starting and not any(map(_TEAM_LEADER.search, targets)):
+        return False
+    return not _only_manages(title, targets)
+
+
+def _all_junior(targets: list[str]) -> bool:
+    return bool(targets) and all(map(_JUNIOR.search, targets))
+
+
+def _only_manages(title: str, targets: list[str]) -> bool:
+    """Managing people is a different job, unless a target role asks for it."""
+    asked = [role for role in targets if "manager" in _words(role)]
+    if _MANAGES_THEM.search(title) and not asked:
+        return True
+    # "Store Manager, Lahore" is the store manager job they asked for.
+    if any(re.search(rf"\b{re.escape(role.strip())}\b", title, re.I) for role in asked):
+        return False
+    if _manager_jobs(title) & _manager_jobs(*targets):
+        return False
+    return bool(_MANAGES.search(title)) and not any(map(_MANAGES.search, targets))
+
+
+def _manager_jobs(*titles: str) -> set[str]:
+    return {name.lower() for title in titles for name in _MANAGER_JOBS.findall(title)}
 
 
 DROPPED = (
