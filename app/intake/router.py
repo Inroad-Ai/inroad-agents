@@ -15,6 +15,7 @@ from app.core.security.service_auth import ServiceScope
 from app.intake.schemas import TurnIn, TurnOut
 from app.llm.intake_choice import intake_choice
 from app.llm.registry import LLMNotConfigured
+from app.observability.recorder import JobSpec, observed_job
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/intake", tags=["intake"])
@@ -24,6 +25,10 @@ router = APIRouter(prefix="/v1/intake", tags=["intake"])
     "/turn",
     response_model=TurnOut,
     dependencies=[Depends(caller_for(ServiceScope.PLANS_READ))],
+)
+@observed_job(
+    "intake",
+    lambda a: JobSpec(user_id=None, thread_kind="intake", input=a["body"].model_dump()),
 )
 async def intake_turn(body: TurnIn) -> dict[str, Any]:
     try:

@@ -19,10 +19,16 @@ from app.jobs.run_plan import run_plan_job
 from app.jobs.run_project import cron_job as requeue_projects_cron
 from app.jobs.run_project import run_project_job
 from app.jobs.tailor import tailor_job
+from app.observability.writer import writer as observability_writer
 
 
 async def _on_startup(ctx: dict[str, Any]) -> None:
     configure_logging()
+
+
+async def _on_shutdown(ctx: dict[str, Any]) -> None:
+    # Send what is still queued of the agent record.
+    await observability_writer.aclose()
 
 
 class WorkerSettings:
@@ -40,5 +46,6 @@ class WorkerSettings:
     job_timeout = 25 * 60
     cron_jobs = [cron_job(), delete_old_conversations_cron(), requeue_projects_cron()]
     on_startup = _on_startup
+    on_shutdown = _on_shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     queue_name = settings.arq_queue_name

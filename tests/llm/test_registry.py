@@ -91,6 +91,7 @@ async def test_other_providers_with_a_key_stand_behind_the_selected_one(monkeypa
         ("openai", settings.openai_model),
         ("claude", settings.claude_model),
     ]
+    assert {c.role for c in (choice, *choice.fallbacks)} == {AgentRole.CONCIERGE.value}
 
 
 async def test_a_selected_provider_without_a_key_is_replaced(monkeypatch):

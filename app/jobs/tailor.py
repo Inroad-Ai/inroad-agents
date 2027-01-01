@@ -7,9 +7,20 @@ from app.agents.resume_tailor import agent as resume_tailor
 from app.core.deps import build_tools
 from app.llm.registry import resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import JobSpec, observed_job
 from app.tailor import service
 
 
+@observed_job(
+    "resume_tailor",
+    lambda a: JobSpec(
+        user_id=uuid.UUID(a["user_id"]),
+        thread_kind="resume_tailor",
+        thread_id=a["job_id"],
+        input={k: a[k] for k in ("goal_id", "company_id", "role")},
+        goal_id=a["goal_id"],
+    ),
+)
 async def tailor_job(
     ctx: dict[str, Any],
     job_id: str,

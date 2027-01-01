@@ -11,6 +11,7 @@ from typing import Any
 
 from app.connectors.inroad_api.tools import DraftRefused, InroadApi
 from app.core.logging import exception_fields
+from app.observability.context import mark_job_error
 
 logger = logging.getLogger(__name__)
 
@@ -42,4 +43,6 @@ async def draft(
     except Exception as exc:  # noqa: BLE001 - inroad-api writes it instead
         logger.warning("outreach.writer_failed", extra={"extra_fields": exception_fields(exc)})
         status, code = "failed", "writer_failed"
+    if code:
+        mark_job_error(code)  # a failed run in the admin panel (app/observability)
     await api.finish_run(run_id, user_id, status, code)

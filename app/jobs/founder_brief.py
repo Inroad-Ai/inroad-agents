@@ -8,8 +8,19 @@ from app.core.deps import build_tools
 from app.founder_brief import service
 from app.llm.registry import resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import JobSpec, observed_job
 
 
+@observed_job(
+    "founder_brief",
+    lambda a: JobSpec(
+        user_id=uuid.UUID(a["user_id"]),
+        thread_kind="founder_brief",
+        thread_id=a["job_id"],
+        input={"goal_id": a["goal_id"]},
+        goal_id=a["goal_id"],
+    ),
+)
 async def founder_brief_job(
     ctx: dict[str, Any], job_id: str, user_id: str, goal_id: str, capability: str | None
 ) -> None:

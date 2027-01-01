@@ -12,6 +12,7 @@ from app.conversations import repository as conversations_repository
 from app.core.checkpointer import delete_threads
 from app.events import repository as events_repository
 from app.memory import repository as memory_repository
+from app.observability import repository as observability_repository
 from app.projects import repository as projects_repository
 from app.projects import service as projects_service
 from app.runs import repository as runs_repository
@@ -20,6 +21,9 @@ from app.runs import repository as runs_repository
 async def erase(
     db: AsyncSession, saver: AsyncPostgresSaver, user_id: uuid.UUID, redis: Any = None
 ) -> None:
+    # Their record in LangSmith goes first: if LangSmith cannot be reached nothing else is
+    # deleted, and the caller tries again.
+    await observability_repository.delete_for_user(user_id)
     # Checkpoint tables have no user_id; the conversation rows are the only
     # link to them. Checkpoints go first, so a failure leaves the rows for a
     # retry instead of orphaning chat history. Deleting a missing thread is a no-op.

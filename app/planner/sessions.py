@@ -17,6 +17,7 @@ from app.llm.errors import failure_fields
 from app.llm.factory import structured
 from app.llm.registry import KeyResolver, resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import observed_step
 from app.prompts.loader import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ def clean(objectives: list[str], tried: list[str]) -> list[str]:
     return out[:MAX_OBJECTIVES]
 
 
+@observed_step("agent", "pick_research_topics")
 async def propose(
     user_id: uuid.UUID,
     goal: dict[str, Any],
@@ -126,6 +128,7 @@ async def propose(
         return []
 
 
+@observed_step("agent", "suggest_next_steps", output=lambda found: [s.model_dump() for s in found])
 async def suggest(
     user_id: uuid.UUID,
     goal: dict[str, Any],

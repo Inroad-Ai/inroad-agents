@@ -8,8 +8,18 @@ from app.core.deps import build_tools
 from app.industry import service
 from app.llm.registry import resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import JobSpec, observed_job
 
 
+@observed_job(
+    "industry_map",
+    lambda a: JobSpec(
+        user_id=uuid.UUID(a["user_id"]),
+        thread_kind="industry_map",
+        thread_id=a["job_id"],
+        input={"industry": a["industry"]},
+    ),
+)
 async def industry_job(
     ctx: dict[str, Any], job_id: str, user_id: str, industry: str, capability: str | None
 ) -> None:

@@ -8,9 +8,20 @@ from app.agents.outreach_writer import agent as outreach_writer
 from app.core.deps import build_tools
 from app.llm.registry import resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import JobSpec, observed_job
 from app.outreach import service
 
 
+@observed_job(
+    "outreach_draft",
+    lambda a: JobSpec(
+        user_id=uuid.UUID(a["user_id"]),
+        thread_kind="outreach_draft",
+        thread_id=a["run_id"],
+        input={k: a[k] for k in ("goal_id", "person_id", "sequence_index", "angle", "hold")},
+        goal_id=a["goal_id"],
+    ),
+)
 async def outreach_job(
     ctx: dict[str, Any],
     run_id: str,

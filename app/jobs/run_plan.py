@@ -14,6 +14,7 @@ async def run_plan_job(
     user_id: str,
     capability: str | None = None,
     request: str | None = None,
+    parent_thread_id: str | None = None,
 ) -> str:
     async with async_session_factory() as db:
         return await service.execute(
@@ -23,4 +24,5 @@ async def run_plan_job(
             user_id=uuid.UUID(user_id),
             capability=capability,
             request=request,
+            parent_thread_id=parent_thread_id,
         )

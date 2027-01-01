@@ -12,6 +12,8 @@ from datetime import date
 from pathlib import Path
 from string import Template
 
+from app.observability.context import remember_prompt
+
 PROMPTS_DIR = Path(__file__).resolve().parent
 _INCLUDE = "@include "
 
@@ -37,4 +39,7 @@ def load_prompt(name: str, /, *, directory: Path = PROMPTS_DIR, **values: str) -
     template = _assemble(directory / f"{name}.md")
     version = hashlib.sha256(template.encode()).hexdigest()[:12]
     filled = {"today": date.today().isoformat()} | values
-    return Prompt(name=name, text=Template(template).substitute(filled), version=version)
+    prompt = Prompt(name=name, text=Template(template).substitute(filled), version=version)
+    # Lets a model call be matched to its prompt and version (app/observability).
+    remember_prompt(prompt)
+    return prompt

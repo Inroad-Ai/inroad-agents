@@ -22,6 +22,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import ValidationError
 
 from app.llm.output import text_of
+from app.observability.callback import watch_tools
 from app.streaming.emitter import Emitter
 from app.streaming.events import MessageDelta
 
@@ -97,6 +98,7 @@ def build_graph(
 ) -> Any:
     """`seen`, when given, is kept filled with what this chat has read, for its tools."""
     tool_map = {t.name: t for t in tools}
+    watch_tools(tools)
     bound = model.bind_tools(tools)
 
     async def agent(state: MessagesState) -> dict[str, Any]:

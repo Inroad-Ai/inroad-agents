@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.observability.callback import blocked_call
+
 
 class BudgetExceeded(RuntimeError):
     pass
@@ -14,5 +16,6 @@ class LLMBudget:
 
     def reserve(self) -> None:
         if self.used >= self.max_calls:
+            blocked_call("budget_exceeded")
             raise BudgetExceeded("model call budget spent")
         self.used += 1

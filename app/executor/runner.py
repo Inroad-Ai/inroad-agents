@@ -16,6 +16,7 @@ from app.catalog.base import MissionContext, MissionResult
 from app.catalog.plan import MissionSpec, PlanSpec
 from app.catalog.registry import CATALOG
 from app.core.logging import exception_fields
+from app.observability.recorder import skipped, step
 from app.runs import repository
 from app.streaming.emitter import Emitter
 
@@ -54,13 +55,24 @@ async def run_plan(
             results[mission.id] = MissionResult(
                 items=[], summary="An earlier step did not finish", failed=True
             )
+            skipped("agent", agent.name, mission_id=mission.id, reason="an earlier step failed")
             return
         inputs = [item for dep in mission.after for item in results[dep].items if dep in results]
         try:
-            async with emitter.mission(mission.id, agent.name, agent.step_label(brief)) as progress:
+            async with (
+                emitter.mission(mission.id, agent.name, agent.step_label(brief)) as progress,
+                step("agent", agent.name, input=mission.brief, mission_id=mission.id) as record,
+            ):
                 watched = replace(ctx, on_found=partial(emitter.found, mission.id))
                 result = await agent.run(watched, brief, inputs)
                 progress.done(result.summary, result.sources)
+                record.output = {
+                    "summary": result.summary,
+                    "sources": result.sources,
+                    "items": result.items,
+                    "extra": result.extra,
+                }
+                record.failed = "mission_failed" if result.failed else None
             results[mission.id] = result
         except Exception as exc:  # noqa: BLE001 - one failed mission is recorded, the plan goes on
             logger.warning("mission.failed", extra={"extra_fields": exception_fields(exc)})
