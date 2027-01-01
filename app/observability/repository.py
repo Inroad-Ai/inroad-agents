@@ -118,16 +118,27 @@ def _with_open(query: Query) -> str:
 
 
 _project_ids: dict[str, str] = {}
+_initialization_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    WeakKeyDictionary()
+)
+
+
+def _initialization_turn() -> asyncio.Lock:
+    return _initialization_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
 
 async def _project_id(name: str) -> str | None:
     """None while the project does not exist: LangSmith makes it with the first run."""
     if name not in _project_ids:
-        try:
-            found = await asyncio.to_thread(client().read_project, project_name=name)
-        except LangSmithNotFoundError:
-            return None
-        _project_ids[name] = str(found.id)
+        # Whole-history slices start together. Share their cold lookup instead of
+        # asking LangSmith for the same project once for every slice.
+        async with _initialization_turn():
+            if name not in _project_ids:
+                try:
+                    found = await asyncio.to_thread(client().read_project, project_name=name)
+                except LangSmithNotFoundError:
+                    return None
+                _project_ids[name] = str(found.id)
     return _project_ids[name]
 
 
@@ -152,8 +163,10 @@ async def _runs(
             return
         only["max_start_time"] = until
     seen: set[str] = set()
-    # Its first use asks LangSmith for its version and waits, which must not stop the service.
-    runs = await asyncio.to_thread(lambda: client().runs)
+    # Its first use asks LangSmith for its version and creates its async client.
+    # Initialize once at a time, away from the event loop.
+    async with _initialization_turn():
+        runs = await asyncio.to_thread(lambda: client().runs)
     async for run in runs.query(
         project_ids=[project_id],
         filter=_with_open(query),

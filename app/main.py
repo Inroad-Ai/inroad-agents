@@ -26,6 +26,7 @@ from app.founder_brief.router import router as founder_brief_router
 from app.health.router import router as health_router
 from app.industry.router import router as industry_router
 from app.intake.router import router as intake_router
+from app.jobs.admin import router as scheduled_jobs_router
 from app.journey_recommendation.router import router as journey_recommendation_router
 from app.observability import judging
 from app.observability.router import evaluate_router
@@ -87,6 +88,7 @@ def create_app() -> FastAPI:
     app.include_router(journey_recommendation_router)
     app.include_router(intake_router)
     app.include_router(observability_router)
+    app.include_router(scheduled_jobs_router)
     app.include_router(evaluate_router)
 
     @app.exception_handler(AppError)

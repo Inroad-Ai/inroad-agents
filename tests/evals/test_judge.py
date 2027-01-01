@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -167,6 +168,53 @@ async def test_a_judge_error_is_not_a_bad_turn_and_a_dead_turn_costs_nothing() -
     assert "turn_failed" in (outcome.cases[1].reason or "")
     assert [name for _, name in outcome.unscored] == ["ConnectionError"]
     assert len(judge.seen) == 2
+
+
+async def test_a_failed_progress_callback_stops_other_turns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entered, cancelled = asyncio.Event(), asyncio.Event()
+    waiting: asyncio.Task[Any] | None = None
+
+    async def ask(model: Any, system: str, turn: str) -> tuple[rubric.Verdict, dict[str, int]]:
+        nonlocal waiting
+        if "waiting-turn" in turn:
+            waiting = asyncio.current_task()
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        await entered.wait()
+        return _verdict(), {}
+
+    async def failed_progress(turn: Turn, case: Any, line: str) -> None:
+        raise OSError("synthetic progress store outage")
+
+    monkeypatch.setattr(run, "ask", ask)
+    try:
+        with pytest.raises(OSError, match="synthetic progress store outage"):
+            await asyncio.wait_for(
+                run.judge_all([_turn("broken-turn"), _turn("waiting-turn")], None, failed_progress),
+                timeout=2,
+            )
+        assert cancelled.is_set()
+        assert waiting is not None and waiting.done()
+    finally:
+        if waiting is not None:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+
+async def test_provider_errors_never_print_their_private_message(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secret = "sk-synthetic-private-test-key"
+    outcome = await run.judge_all([_turn()], _Judge(ConnectionError(secret)))
+    output = capsys.readouterr().out
+    assert secret not in output
+    assert "provider_unavailable" in output
+    assert outcome.reasons == {"provider_unavailable": 1}
 
 
 def test_text_in_a_turn_cannot_close_its_section() -> None:

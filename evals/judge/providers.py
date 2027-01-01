@@ -10,6 +10,7 @@ import httpx
 from langchain_core.exceptions import (
     ModelConnectionError,
     ModelNotFoundError,
+    ModelPermissionDeniedError,
     ModelTimeoutError,
 )
 
@@ -17,7 +18,16 @@ from app.llm.errors import key_rejected, rate_limited, request_refused
 
 NO_CREDIT = {"insufficient_quota", "credit_balance_exhausted"}
 # Trying the next turn cannot help: the same key and model will fail the same way.
-HOPELESS = {"key_rejected", "no_credit", "model_not_found"}
+HOPELESS = {
+    "key_rejected",
+    "key_not_allowed",
+    "key_leaked",
+    "key_restricted",
+    "project_denied",
+    "api_disabled",
+    "no_credit",
+    "model_not_found",
+}
 LIST_TIMEOUT_SECONDS = 20
 _ADDRESS = {
     "openai": "https://api.openai.com/v1",
@@ -33,12 +43,32 @@ _NOT_CHAT = re.compile(
 )
 
 
+# What a provider says when it knows the key but will not serve it (403).
+_DENIED = (
+    ("leaked", "key_leaked"),
+    ("denied access", "project_denied"),
+    ("service_disabled", "api_disabled"),
+    ("has not been used in project", "api_disabled"),
+    ("are blocked", "key_restricted"),
+    ("_blocked", "key_restricted"),
+)
+
+
+def denied(text: str) -> str:
+    """Why a real key was refused, as a code: the text itself may name the account."""
+    said = text.lower()
+    return next((code for words, code in _DENIED if words in said), "key_not_allowed")
+
+
 def why(exc: BaseException) -> str:
     """One code for the admin console, which explains it."""
     # Claude reports an empty balance, and Gemini a bad key, as a plain refused request.
     said = str(exc).lower()
     if getattr(exc, "code", None) in NO_CREDIT or "credit balance" in said:
         return "no_credit"
+    # 403: the key is real, but its project may not use this model.
+    if isinstance(exc, ModelPermissionDeniedError) or getattr(exc, "status_code", None) == 403:
+        return denied(said)
     if key_rejected(exc) or "api key not valid" in said:
         return "key_rejected"
     if isinstance(exc, ModelNotFoundError) or getattr(exc, "status_code", None) == 404:
@@ -51,7 +81,7 @@ def why(exc: BaseException) -> str:
 
 
 class ModelsNotListed(Exception):
-    """`reason` is key_rejected, no_credit or models_unavailable."""
+    """`reason` is a code from `why` or `denied`, or models_unavailable."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -61,7 +91,8 @@ class ModelsNotListed(Exception):
 async def list_models(
     provider: str, key: str, base_url: str = "", transport: httpx.AsyncBaseTransport | None = None
 ) -> list[str]:
-    """The chat models this key can use. Free, and it shows whether the key works."""
+    """The chat models this key can use. Gemini lists them even for a key it will not
+    serve, so there one tiny request is made too."""
     headers = {"Authorization": f"Bearer {key}"}
     params: dict[str, Any] = {}
     if provider == "anthropic":
@@ -92,4 +123,31 @@ async def list_models(
         ]
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise ModelsNotListed("models_unavailable") from None
-    return sorted({n for n in names if not _NOT_CHAT.search(n)})
+    models = sorted({n for n in names if not _NOT_CHAT.search(n)})
+    if provider == "gemini" and models:
+        await _try_gemini(f"{url}/{_cheapest(models)}:generateContent", headers, transport)
+    return models
+
+
+def _cheapest(models: list[str]) -> str:
+    return next((m for kind in ("flash-lite", "flash") for m in models if kind in m), models[0])
+
+
+async def _try_gemini(
+    url: str, headers: dict[str, str], transport: httpx.AsyncBaseTransport | None
+) -> None:
+    """Raises only when Gemini refuses the key itself: a busy model or a used-up
+    limit says nothing about the other models."""
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": "Hi"}]}],
+        "generationConfig": {"maxOutputTokens": 1},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=LIST_TIMEOUT_SECONDS, transport=transport) as client:
+            response = await client.post(url, headers=headers, json=body)
+    except httpx.HTTPError:
+        return
+    if response.status_code == 403:
+        raise ModelsNotListed(denied(response.text))
+    if response.status_code == 401:
+        raise ModelsNotListed("key_rejected")

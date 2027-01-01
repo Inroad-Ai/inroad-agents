@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast, get_args
@@ -41,7 +42,7 @@ from evals.judge.model import (
     build,
     choose,
 )
-from evals.judge.providers import ModelsNotListed, list_models
+from evals.judge.providers import ModelsNotListed, list_models, why
 from evals.record import Case
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,18 @@ KEEP_SECONDS = 7 * 24 * 60 * 60
 # One evaluation at a time. The lock is renewed while it runs, so it outlives a crash by
 # no more than this.
 RUNNING, LOCK_SECONDS, RENEW_SECONDS = "agents:judge-running", 60, 15
+_RENEW = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('expire', KEYS[1], ARGV[2])
+end
+return 0
+"""
+_RELEASE = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('del', KEYS[1])
+end
+return 0
+"""
 # LangSmith shows a saved run a few seconds later; "done" waits for it, so its link opens.
 SHOWN_TRIES, SHOWN_WAIT_SECONDS = 20, 2
 
@@ -145,10 +158,17 @@ async def start(redis: Redis, asked: JudgeStart) -> uuid.UUID:
     )
     if not await redis.set(RUNNING, str(batch.id), nx=True, ex=LOCK_SECONDS):
         raise AppError("evaluation_running", "An evaluation is already running", status_code=409)
-    await _write(redis, batch)
-    task = asyncio.create_task(_run(redis, batch, judges))
+    try:
+        await _write(redis, batch)
+    except BaseException:
+        await cast(Awaitable[int], redis.eval(_RELEASE, 1, RUNNING, str(batch.id)))
+        raise
+    entered = asyncio.Event()
+    task = asyncio.create_task(_run(redis, batch, judges, entered))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+    # Shutdown must be able to run the task's cleanup even immediately after start.
+    await entered.wait()
     return batch.id
 
 
@@ -185,27 +205,45 @@ def _end(batch: JudgeBatch, error: str | None = None) -> None:
     batch.ended_at = datetime.now(UTC)
 
 
-async def _run(redis: Redis, batch: JudgeBatch, judges: list[_Judge]) -> None:
-    renew = asyncio.create_task(_keep_lock(redis))
+async def _run(
+    redis: Redis, batch: JudgeBatch, judges: list[_Judge], entered: asyncio.Event
+) -> None:
+    renew = asyncio.create_task(_keep_lock(redis, batch.id))
+    work = asyncio.create_task(_evaluate(redis, batch, judges))
     error: str | None = "stopped"
     try:
-        error = await _evaluate(redis, batch, judges)
+        entered.set()
+        done, _ = await asyncio.wait((work, renew), return_when=asyncio.FIRST_COMPLETED)
+        if work in done:
+            error = await work
+            if renew in done:
+                await renew
+        else:
+            # A lost lease must stop this batch before another one does more work.
+            await renew
     except repository.RecordUnavailable:
         error = "record_unavailable"
     except Exception as exc:  # noqa: BLE001 - the admin is told, and the log says where
         logger.error("judge.failed", extra={"extra_fields": exception_fields(exc)})
     finally:
         renew.cancel()
-        _end(batch, error)
-        await _write(redis, batch)
-        await redis.delete(RUNNING)
+        work.cancel()
+        await asyncio.gather(renew, work, return_exceptions=True)
+        try:
+            _end(batch, error)
+            await _write(redis, batch)
+        finally:
+            await cast(Awaitable[int], redis.eval(_RELEASE, 1, RUNNING, str(batch.id)))
 
 
-async def _keep_lock(redis: Redis) -> None:
+async def _keep_lock(redis: Redis, batch_id: uuid.UUID) -> None:
     while True:
         await asyncio.sleep(RENEW_SECONDS)
-        with contextlib.suppress(Exception):  # the next one may work
-            await redis.expire(RUNNING, LOCK_SECONDS)
+        renewed = await cast(
+            Awaitable[int], redis.eval(_RENEW, 1, RUNNING, str(batch_id), str(LOCK_SECONDS))
+        )
+        if not renewed:
+            return
 
 
 async def _evaluate(redis: Redis, batch: JudgeBatch, judges: list[_Judge]) -> str | None:
@@ -216,11 +254,27 @@ async def _evaluate(redis: Redis, batch: JudgeBatch, judges: list[_Judge]) -> st
         return "no_turns"
     await _write(redis, batch)
     # Every model scores the same turns, so their scores can be compared.
-    await asyncio.gather(*(_score(redis, batch, judge, found.turns) for judge in judges))
+    tasks = [asyncio.create_task(_score(redis, batch, judge, found.turns)) for judge in judges]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        # A progress-store failure must stop every judge before the lease is released.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     return None
 
 
 async def _score(redis: Redis, batch: JudgeBatch, judge: _Judge, turns: list[Turn]) -> None:
+    try:
+        await _score_turns(redis, batch, judge, turns)
+    except Exception as exc:  # noqa: BLE001 - one model must not end its siblings' work
+        logger.error("judge.model_failed", extra={"extra_fields": exception_fields(exc)})
+        judge.progress.status, judge.progress.error = "failed", why(exc)
+        await _write(redis, batch)
+
+
+async def _score_turns(redis: Redis, batch: JudgeBatch, judge: _Judge, turns: list[Turn]) -> None:
     progress = judge.progress
     progress.status = "running"
 
@@ -245,11 +299,16 @@ async def _score(redis: Redis, batch: JudgeBatch, judge: _Judge, turns: list[Tur
             progress.run_id = await asyncio.to_thread(
                 run.save, outcome, turns, judge.chosen, started, batch.id
             )
-            await _wait_until_shown(progress.run_id, len(outcome.cases))
-            progress.status = "done"
         except Exception as exc:  # noqa: BLE001 - another model's scores must still be kept
             logger.error("judge.not_saved", extra={"extra_fields": exception_fields(exc)})
             progress.status, progress.error = "failed", "not_saved"
+        else:
+            try:
+                await _wait_until_shown(progress.run_id, len(outcome.cases))
+                progress.status = "done"
+            except (repository.RecordUnavailable, TimeoutError):
+                # Saving succeeded: keep its link and distinguish a read failure.
+                progress.status, progress.error = "failed", "record_unavailable"
     await _write(redis, batch)
 
 
@@ -262,3 +321,4 @@ async def _wait_until_shown(run_id: uuid.UUID, cases: int) -> None:
             ):
                 return
         await asyncio.sleep(SHOWN_WAIT_SECONDS)
+    raise TimeoutError("Evaluation scores are not readable yet")

@@ -48,6 +48,13 @@ class _Redis:
 
     async def expire(self, key: str, seconds: int) -> None: ...
 
+    async def eval(self, script: str, count: int, key: str, owner: str, *args: Any) -> int:
+        if self.kept.get(key) != owner.encode():
+            return 0
+        if not args:
+            self.kept.pop(key)
+        return 1
+
 
 @pytest.fixture
 def langsmith(langsmith: FakeLangSmith) -> FakeLangSmith:
@@ -164,6 +171,160 @@ async def test_a_refused_key_says_so_and_does_not_lose_the_other_model(
     assert (good["status"], good["scored"], batch["status"]) == ("done", 8, "done")
 
 
+async def test_model_setup_failure_waits_for_the_other_judge(
+    api_client: Any, langsmith: FakeLangSmith, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _judges(monkeypatch, [_turn()], bad=[], good=[_verdict()])
+    good_finished = asyncio.Event()
+
+    class SlowJudge(_Judge):
+        async def ainvoke(self, messages: Any) -> Any:
+            await asyncio.sleep(0.03)
+            good_finished.set()
+            return await super().ainvoke(messages)
+
+    def build(chosen: model.JudgeModel) -> Any:
+        if chosen.name == "bad":
+            raise ValueError(KEY)
+        return SlowJudge(_verdict())
+
+    monkeypatch.setattr(judging, "build", build)
+    body = {"judges": [_pick("bad"), _pick("good")]}
+    started = (await api_client.post(URL, json=body, headers=EVALUATE)).json()
+    batch = await _finished(api_client, started["batch_id"])
+    assert good_finished.is_set()
+    bad, good = batch["judges"]
+    assert (bad["status"], bad["error"]) == ("failed", "provider_unavailable")
+    assert (good["status"], good["scored"], batch["status"]) == ("done", 1, "done")
+    assert KEY not in str(batch)
+
+
+async def test_losing_the_lease_stops_work_without_deleting_the_new_lease(
+    langsmith: FakeLangSmith, redis: _Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, cancelled = asyncio.Event(), asyncio.Event()
+
+    class Slow:
+        async def ainvoke(self, messages: Any) -> Any:
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    _judges(monkeypatch, [_turn()], m=[])
+    monkeypatch.setattr(judging, "build", lambda chosen: Slow())
+    monkeypatch.setattr(judging, "RENEW_SECONDS", 0.01)
+    asked = judging.JudgeStart.model_validate({"judges": [_pick("m")]})
+    batch_id = await judging.start(redis, asked)  # type: ignore[arg-type]
+    next_batch = str(uuid.uuid4()).encode()
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        redis.kept[judging.RUNNING] = next_batch
+        await asyncio.wait_for(cancelled.wait(), timeout=2)
+        await asyncio.gather(*judging._tasks)
+        assert redis.kept[judging.RUNNING] == next_batch
+        batch = await judging.read(redis, batch_id)  # type: ignore[arg-type]
+        assert batch is not None and (batch.status, batch.error) == ("failed", "stopped")
+    finally:
+        await judging.stop()
+        # Cleanup itself must not remove the next batch's lock.
+        assert redis.kept.get(judging.RUNNING) == next_batch
+
+
+async def test_missing_saved_scores_never_look_done(
+    langsmith: FakeLangSmith, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(judging, "SHOWN_TRIES", 1)
+    with pytest.raises(TimeoutError):
+        await judging._wait_until_shown(uuid.uuid4(), 1)
+
+
+async def test_saved_scores_with_unavailable_confirmation_keep_their_run_link(
+    api_client: Any, langsmith: FakeLangSmith, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _judges(monkeypatch, [_turn()], m=[_verdict()])
+
+    async def not_shown(run_id: uuid.UUID, cases: int) -> None:
+        raise TimeoutError("LangSmith read unavailable")
+
+    monkeypatch.setattr(judging, "_wait_until_shown", not_shown)
+    started = (await api_client.post(URL, json={"judges": [_pick("m")]}, headers=EVALUATE)).json()
+    batch = await _finished(api_client, started["batch_id"])
+    judge = batch["judges"][0]
+    assert (judge["status"], judge["error"]) == ("failed", "record_unavailable")
+    assert judge["run_id"] is not None
+
+
+async def test_failed_initial_progress_write_releases_the_lease(
+    langsmith: FakeLangSmith, redis: _Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = redis.set
+
+    async def fail_progress(key: str, value: str, **kwargs: Any) -> bool:
+        if key.startswith("agents:judge-batch:"):
+            raise OSError("Redis unavailable")
+        return await write(key, value, **kwargs)
+
+    monkeypatch.setattr(redis, "set", fail_progress)
+    asked = judging.JudgeStart.model_validate({"judges": [_pick("m")]})
+    with pytest.raises(OSError):
+        await judging.start(redis, asked)  # type: ignore[arg-type]
+    assert judging.RUNNING not in redis.kept
+
+
+async def test_progress_store_failure_stops_sibling_models_before_releasing_the_lease(
+    langsmith: FakeLangSmith, redis: _Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, cancelled = asyncio.Event(), asyncio.Event()
+    waiting: asyncio.Task[Any] | None = None
+    _judges(monkeypatch, [_turn()], broken=[], waiting=[])
+    write = judging._write
+
+    async def score_turns(redis: Any, batch: Any, judge: Any, turns: Any) -> None:
+        nonlocal waiting
+        if judge.progress.model == "broken":
+            await entered.wait()
+            raise OSError("synthetic progress store outage")
+        waiting = asyncio.current_task()
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    async def failed_progress(redis: Any, batch: Any) -> None:
+        if entered.is_set():
+            raise OSError("synthetic progress store outage")
+        await write(redis, batch)
+
+    release = redis.eval
+
+    async def checked_release(script: str, *args: Any) -> int:
+        if script == judging._RELEASE:
+            assert cancelled.is_set()
+        return await release(script, *args)
+
+    monkeypatch.setattr(judging, "_score_turns", score_turns)
+    monkeypatch.setattr(judging, "_write", failed_progress)
+    monkeypatch.setattr(redis, "eval", checked_release)
+    asked = judging.JudgeStart.model_validate({"judges": [_pick("broken"), _pick("waiting")]})
+    try:
+        await judging.start(redis, asked)  # type: ignore[arg-type]
+        results = await asyncio.wait_for(
+            asyncio.gather(*judging._tasks, return_exceptions=True), timeout=2
+        )
+        assert len(results) == 1 and isinstance(results[0], OSError)
+        assert cancelled.is_set()
+        assert waiting is not None and waiting.done()
+        assert judging.RUNNING not in redis.kept
+    finally:
+        if waiting is not None:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+        await judging.stop()
+
+
 async def test_who_may_start_one_and_when(
     api_client: Any,
     langsmith: FakeLangSmith,
@@ -231,8 +392,9 @@ async def test_nothing_to_score_and_a_lost_run_both_end(
     assert missing.status_code == 404
 
 
+@pytest.mark.parametrize("after_start", [False, True])
 async def test_stopping_the_service_ends_the_run(
-    langsmith: FakeLangSmith, redis: _Redis, monkeypatch: pytest.MonkeyPatch
+    langsmith: FakeLangSmith, redis: _Redis, monkeypatch: pytest.MonkeyPatch, after_start: bool
 ) -> None:
     class Slow:
         async def ainvoke(self, messages: Any) -> Any:
@@ -242,7 +404,8 @@ async def test_stopping_the_service_ends_the_run(
     monkeypatch.setattr(judging, "build", lambda chosen: Slow())
     asked = judging.JudgeStart.model_validate({"judges": [_pick("m")]})
     batch_id = await judging.start(redis, asked)  # type: ignore[arg-type]
-    await asyncio.sleep(0.05)
+    if after_start:
+        await asyncio.sleep(0.05)
     await judging.stop()
     batch = await judging.read(redis, batch_id)  # type: ignore[arg-type]
     assert batch is not None and (batch.status, batch.error) == ("failed", "stopped")
@@ -303,6 +466,44 @@ async def test_why_models_could_not_be_listed(status: int, text: str, reason: st
     assert raised.value.reason == reason
 
 
+@pytest.mark.parametrize(
+    ("status", "text", "reason"),
+    [
+        (403, "Your API key was reported as leaked.", "key_leaked"),
+        (403, "Your project has been denied access.", "project_denied"),
+        (403, '{"reason": "SERVICE_DISABLED"}', "api_disabled"),
+        (403, '{"reason": "API_KEY_SERVICE_BLOCKED"}', "key_restricted"),
+        (403, "{}", "key_not_allowed"),
+        (401, "{}", "key_rejected"),
+        (429, "quota", None),
+        (503, "busy", None),
+    ],
+)
+async def test_a_gemini_key_is_tried_since_a_blocked_one_still_lists_models(
+    status: int, text: str, reason: str | None
+) -> None:
+    names = ("g-pro", "g-flash-lite")
+    listed = [
+        {"name": f"models/{n}", "supportedGenerationMethods": ["generateContent"]} for n in names
+    ]
+    tried: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": listed})
+        tried.append(request.url.path)
+        return httpx.Response(status, text=text)
+
+    transport = httpx.MockTransport(answer)
+    if reason is None:
+        assert await providers.list_models("gemini", KEY, transport=transport) == sorted(names)
+    else:
+        with pytest.raises(providers.ModelsNotListed) as raised:
+            await providers.list_models("gemini", KEY, transport=transport)
+        assert raised.value.reason == reason
+    assert tried == ["/v1beta/models/g-flash-lite:generateContent"]
+
+
 def test_a_failed_call_is_explained_in_our_own_words() -> None:
     def failed(text: str, **fields: Any) -> Any:
         return type("E", (Exception,), fields)(text)
@@ -311,6 +512,7 @@ def test_a_failed_call_is_explained_in_our_own_words() -> None:
     assert providers.why(failed("x", status_code=429, code="insufficient_quota")) == "no_credit"
     assert providers.why(failed("x", status_code=429)) == "rate_limited"
     assert providers.why(failed("API key not valid", status_code=400)) == "key_rejected"
+    assert providers.why(failed("x", status_code=403)) == "key_not_allowed"
     assert providers.why(failed("x", status_code=404)) == "model_not_found"
     assert providers.why(failed("x", status_code=400)) == "request_refused"
     assert providers.why(TimeoutError()) == "provider_unavailable"

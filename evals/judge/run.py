@@ -109,16 +109,23 @@ async def judge_all(turns: list[Turn], model: Any, on_turn: OnTurn | None = None
                 verdict, used = await ask(model, rubric.SYSTEM, as_text(turn))
             except Exception as exc:  # noqa: BLE001 - one unscored turn must not lose the rest
                 outcome.unscored.append((turn.job_id, type(exc).__name__))
-                outcome.reasons["bad_answer" if isinstance(exc, NoVerdict) else why(exc)] += 1
-                # The provider's own words, such as "credit balance is too low". Only printed.
-                await tell(turn, None, f"not scored: {type(exc).__name__}: {str(exc)[:160]}")
+                reason = "bad_answer" if isinstance(exc, NoVerdict) else why(exc)
+                outcome.reasons[reason] += 1
+                await tell(turn, None, f"not scored: {reason}")
                 return None
         outcome.tokens.update(used)
         case = _case(turn, verdict)
         await tell(turn, case, f"score {case.score}")
         return case
 
-    outcome.cases = [c for c in await asyncio.gather(*map(one, turns)) if c is not None]
+    tasks = [asyncio.create_task(one(turn)) for turn in turns]
+    try:
+        outcome.cases = [c for c in await asyncio.gather(*tasks) if c is not None]
+    finally:
+        # Progress callbacks can fail while sibling turns are still using the provider.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     return outcome
 
 
