@@ -1,4 +1,4 @@
-"""The LangGraph checkpointer that holds Ask Inroad threads. It runs on
+"""The LangGraph checkpointer that holds Ask IntroLee threads. It runs on
 psycopg 3, with search_path pinned to `agents`: its table names are
 unqualified, and without the pin `setup()` would create them in inroad-api's
 `public` schema of the shared database."""

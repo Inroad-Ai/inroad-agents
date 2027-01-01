@@ -355,7 +355,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
     async def search_companies(
         query: str, country: str | None = None, hiring_only: bool = False
     ) -> str:
-        """Search Inroad's company data by name, industry, product or description.
+        """Search IntroLee's company data by name, industry, product or description.
         Use short queries (one to three words, e.g. "payments", "dental software").
         country is a two-letter code like GB or PK. hiring_only keeps companies
         with open roles. If nothing matches, the filters are dropped one at a
@@ -473,7 +473,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return read[-1]
 
     async def search_jobs(role: str, country: str | None = None, remote_only: bool = False) -> str:
-        """Search open job postings in Inroad's job index by role title (e.g.
+        """Search open job postings in IntroLee's job index by role title (e.g.
         "data scientist"). Results are limited to jobs the person can take from
         where they are, at their level. Set country (two letters) only when they ask about jobs
         in a particular country. If nothing matches, the filters are dropped one
@@ -528,7 +528,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return _clip({**result, "jobs": found})
 
     async def get_company(domain: str) -> str:
-        """Everything Inroad holds about one company by its domain: register
+        """Everything IntroLee holds about one company by its domain: register
         records, open roles and recent signals."""
         async with d.emitter.tool(
             "get_company", "Reading what we hold on a company", domain
@@ -816,7 +816,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return await ask_approval("start_plan", payload, f"Start work on: {goal['title']}", detail)
 
     async def propose_project(goal_id: str, request: str) -> str:
-        """Propose a project for a job search goal: Inroad's agents find
+        """Propose a project for a job search goal: IntroLee's agents find
         companies, research each, find the right person there and draft a first
         message to each. Use it when they ask for outreach, messages or drafts, or
         for a batch of companies worked end to end. `request` is what they asked
@@ -1003,7 +1003,7 @@ def build_tools(d: TurnDeps) -> list[BaseTool]:
         return _clip(found, limit=10000)
 
     async def explore_industry(industry: str) -> str:
-        """Map an industry from Inroad's data: companies, the roles they hire for,
+        """Map an industry from IntroLee's data: companies, the roles they hire for,
         funding news and a short read of it."""
         async with d.emitter.tool("explore_industry", "Mapping the industry", industry) as tool:
             _, result = await industry_map.mapped(

@@ -22,7 +22,7 @@ def _transcript(messages: Sequence[BaseMessage]) -> str:
             continue  # tool output is long; the answer that used it is enough
         text = text_of(m).strip()
         if text:
-            who = "Person" if isinstance(m, HumanMessage) else "Inroad"
+            who = "Person" if isinstance(m, HumanMessage) else "IntroLee"
             lines.append(f"{who}: {text[:800]}")
     return "\n".join(lines)
 

@@ -1,4 +1,4 @@
-"""The fallback against an inroad-api without the writer's routes: its own drafting,
+"""The fallback against an intro-api without the writer's routes: its own drafting,
 so the evidence checks still apply. Nothing is sent from here."""
 
 from __future__ import annotations

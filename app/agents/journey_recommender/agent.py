@@ -1,4 +1,4 @@
-"""Journey Recommender: which of Inroad's paths fits a person (one of four, or a new one it
+"""Journey Recommender: which of IntroLee's paths fits a person (one of four, or a new one it
  names), from what
 they wrote about themselves and what they want, and what onboarding found about
 them; why in one line, or that it is too thin to tell. It only recommends; the

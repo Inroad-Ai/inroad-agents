@@ -63,7 +63,7 @@ async def run_steps(
     user_id: uuid.UUID = Query(...),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, list[dict[str, object]]]:
-    """What the plan for an inroad-api run has done so far. None yet is an empty list."""
+    """What the plan for an intro-api run has done so far. None yet is an empty list."""
     plan = await repository.plan_for_run(db, user_id=user_id, run_id=run_id)
     if plan is None:
         return {"steps": []}

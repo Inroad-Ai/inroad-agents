@@ -1,4 +1,4 @@
-"""One Ask Inroad turn: build the person's context, run the Concierge graph on
+"""One Ask IntroLee turn: build the person's context, run the Concierge graph on
 their thread, and emit every step as a live event. Approvals are carried out
 here once the person says yes."""
 
@@ -394,7 +394,7 @@ async def _send_or_keep(
             body=payload["body"],
         )
     except SendRefused as exc:
-        why = SEND_REFUSALS.get(exc.code, "Inroad could not send it.")
+        why = SEND_REFUSALS.get(exc.code, "IntroLee could not send it.")
         return f"Not sent: {why} It waits in Review, so you can send it there once that's fixed."
     return (
         f"Sent to {name} from your Gmail. If there's no reply in 7 days, I'll ask you"

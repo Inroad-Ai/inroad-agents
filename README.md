@@ -1,12 +1,21 @@
-# inroad-agents
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/introlee-logo-dark.png">
+    <img alt="IntroLee" src=".github/assets/introlee-logo-light.png" height="56">
+  </picture>
+</p>
 
-Inroad's agent system: the super agent behind every goal, its sub-agents, and Ask Inroad.
-Design: [agents service architecture](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/architecture/services/agents.md) and [ADR 0013](https://github.com/Inroad-Ai/inroad-docs/blob/main/docs/decisions/0013-agents-service-plan-execute-critique.md).
+# introlee-agents
+
+Website: [introlee.com](https://introlee.com)
+
+IntroLee's agent system: the super agent behind every goal, its sub-agents, and Ask IntroLee.
+Design: [agents service architecture](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/architecture/services/agents.md) and [ADR 0013](https://github.com/IntroLee-Ai/introlee-docs/blob/main/docs/decisions/0013-agents-service-plan-execute-critique.md).
 
 ## Run locally
 
 From the workspace root, `./run-local.sh up` starts everything (Postgres and Redis from
-inroad-sourcing's compose file, migrations, and every service including this one on port 8003).
+introlee-sourcing's compose file, migrations, and every service including this one on port 8003).
 On its own:
 
 ```bash
@@ -21,10 +30,10 @@ uv run arq app.jobs.worker.WorkerSettings
 
 - `uv run python scripts/generate_service_keypair.py` prints this service's signing key and the
   public entry to add to `SERVICE_AUTH_TRUSTED_ISSUERS` in inroad-api, inroad-sourcing and
-  inroad-intelligence.
+  introlee-intelligence.
 - `SERVICE_AUTH_TRUSTED_ISSUERS` here holds inroad-api's public key.
 - `OPENAI_API_KEY` (or another provider's) is the platform default model. Users can bring their
-  own key per agent role through inroad-api.
+  own key per agent role through introlee-api.
 
 ## Test
 
@@ -36,6 +45,6 @@ uv run mypy app tests
 
 ## License
 
-Inroad is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for Inroad. Two years after each release, that release becomes available under Apache-2.0.
+IntroLee is source-available, not open source. The code is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](LICENSE) (FSL-1.1-Apache-2.0). You may read, run, modify and contribute to it for any purpose except a Competing Use, meaning a commercial product or service that substitutes for IntroLee. Two years after each release, that release becomes available under Apache-2.0.
 
-The Inroad name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before contributing.
+The IntroLee name and logo are not covered by the license: see [TRADEMARKS.md](TRADEMARKS.md). Dependency licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before contributing.

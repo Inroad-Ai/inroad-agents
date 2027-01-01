@@ -3,7 +3,7 @@ new matches when the last search is a week old and ask for the day's drafts.
 The top goal gets more of the day's drafts. Sent messages that went quiet
 get a written follow-up the person approves in that day's review thread;
 nothing is sent without that approval. Every goal leaves an episode, so Ask
-Inroad can tell the person what was done."""
+IntroLee can tell the person what was done."""
 
 from __future__ import annotations
 

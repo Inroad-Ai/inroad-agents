@@ -1,10 +1,10 @@
 # Live evaluation: 14 and 15 December 2026
 
-Six people run through the whole stack (`evals/live/scenarios.py`) with the real model (OpenAI `gpt-4o-mini`) over our real data. Each person gets an account, a profile, one goal, two Ask Inroad turns with every approval accepted, and one goal run. Job seekers' runs are handed off from inroad-api; founders run as agents plans. Raw results for each run go to `evals/reports/` (not committed).
+Six people run through the whole stack (`evals/live/scenarios.py`) with the real model (OpenAI `gpt-4o-mini`) over our real data. Each person gets an account, a profile, one goal, two Ask IntroLee turns with every approval accepted, and one goal run. Job seekers' runs are handed off from introlee-api; founders run as agents plans. Raw results for each run go to `evals/reports/` (not committed).
 
 ## What works end to end (final run)
 
-| Case | Plan | Kept / saved | Best results | Ask Inroad |
+| Case | Plan | Kept / saved | Best results | Ask IntroLee |
 |---|---|---|---|---|
 | Backend engineer, payments, London, remote | completed (planner) | 1 / 1 | andela.com 75 (company fits, hiring) | tools ran; 5 facts remembered |
 | ML engineer, Karachi, remote | completed (planner) | 1 / 1 | metropolis.io 85 (role match: Staff ML Engineer) | tools ran |
@@ -23,7 +23,7 @@ Across all runs in the shared database:
 
 ## Bugs the scenarios found, and fixed (each with a test that failed first)
 
-1. Every Ask turn was refused by inroad-api: agents' message route dropped the turn's capability.
+1. Every Ask turn was refused by introlee-api: agents' message route dropped the turn's capability.
 2. Every job-seeker hand-off failed:
    - capabilities were minted through an arq pool the API worker doesn't have;
    - `start_plan` never sent the capability.
@@ -47,13 +47,13 @@ Across all runs in the shared database:
 3. **Founder ranking is flat.**
    - Every kept customer scores 60 with the same reason ("Fits the kind of company you described"), so the order is alphabetical.
    - Customer fit needs more signal: open roles, size, recent funding, a description that matches the product's signals.
-4. **Customer matches are not saved for founders.** Founder plans have no match saver yet: results live in agents' artifacts and in Ask answers, not on the founder's screens. This needs inroad-api's "save founder results" tool (deferred).
+4. **Customer matches are not saved for founders.** Founder plans have no match saver yet: results live in agents' artifacts and in Ask answers, not on the founder's screens. This needs introlee-api's "save founder results" tool (deferred).
 5. **Ask's company search is phrase-shaped for job seekers.** "Fintech companies in the UK that are hiring" found 0, because only a handful of companies have linked job boards.
 6. **Memory proposals depend on the model.** Some introductions produced 4 or 5 remembered facts, others none.
 
 ## Goals outside the four journeys
 
-17 invented people (`evals/journeys/people.json`) whose goals fit none of the four journeys: freelance clients, a farm pilot partner, choosing a masters, raising money, and seven goals Inroad does not serve. Each goal is planned for real with the platform model (`gpt-6-luna`), three times. Four people also have frozen pages, and their company search and research run on those. The people search and the writers run in inroad-api, so this check only sees that they are planned.
+17 invented people (`evals/journeys/people.json`) whose goals fit none of the four journeys: freelance clients, a farm pilot partner, choosing a masters, raising money, and seven goals IntroLee does not serve. Each goal is planned for real with the platform model (`gpt-6-luna`), three times. Four people also have frozen pages, and their company search and research run on those. The people search and the writers run in introlee-api, so this check only sees that they are planned.
 
 | | Passed |
 |---|---|
@@ -73,7 +73,7 @@ uv run python -m evals.failures.run     # research and Ask on frozen pages, with
 
 ```bash
 ./run-local.sh up
-cd inroad-api && PYTHONPATH=. .venv/bin/python ../inroad-agents/evals/live/scenarios.py
+cd introlee-api && PYTHONPATH=. .venv/bin/python ../introlee-agents/evals/live/scenarios.py
 ```
 
 It creates new users each time, prints a summary, and writes `evals/reports/scenarios-<time>.json`.
