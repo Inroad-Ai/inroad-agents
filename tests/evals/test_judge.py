@@ -1,4 +1,4 @@
-"""The Ask IntroLee judge: what it sends, how it scores, and what it saves."""
+"""The Ask Introlee judge: what it sends, how it scores, and what it saves."""
 
 from __future__ import annotations
 
@@ -229,7 +229,7 @@ class _Turns:
 
     ask = AIMessage("", tool_calls=[{"name": "search_jobs", "args": {"q": "x"}, "id": "c1"}])
     sent = [
-        SystemMessage("You are IntroLee. Ada Example lives in Oslo."),
+        SystemMessage("You are Introlee. Ada Example lives in Oslo."),
         HumanMessage("earlier question"),
         AIMessage("earlier answer"),
         HumanMessage("I am Ada, find jobs"),

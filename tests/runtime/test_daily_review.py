@@ -1,7 +1,7 @@
 """The daily review, Boardy-style: for each active goal, most important
 first, look for new matches when the last search is a week old, and ask for
 the day's drafts (more for the top goal). Each goal leaves an episode, so Ask
-IntroLee can say what was done. Nothing is sent."""
+Introlee can say what was done. Nothing is sent."""
 
 from __future__ import annotations
 

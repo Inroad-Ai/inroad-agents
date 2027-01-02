@@ -67,8 +67,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="IntroLee Agents",
-        description="The super agent, its sub-agents and Ask IntroLee.",
+        title="Introlee Agents",
+        description="The super agent, its sub-agents and Ask Introlee.",
         version="0.1.0",
         lifespan=lifespan,
     )

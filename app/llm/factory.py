@@ -155,7 +155,7 @@ def _chat_model(
         kwargs["base_url"] = settings.xai_base_url
     if choice.provider == "claude":
         # On by default, and a saved thought is refused once the system prompt has changed,
-        # which Ask IntroLee's does between turns.
+        # which Ask Introlee's does between turns.
         kwargs["thinking"] = {"type": "disabled"}
     return init_chat_model(choice.model, **kwargs)
 

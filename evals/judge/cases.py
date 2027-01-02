@@ -1,4 +1,4 @@
-"""Reads finished Ask IntroLee turns from LangSmith and writes each as text for the judge,
+"""Reads finished Ask Introlee turns from LangSmith and writes each as text for the judge,
 with emails and phone numbers taken out. The person's name was taken out when the turn was
 recorded; a turn where it was not known is never judged."""
 

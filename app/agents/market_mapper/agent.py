@@ -23,7 +23,7 @@ class Problem(BaseModel):
 
 class Insights(BaseModel):
     problems: list[Problem] = Field(default_factory=list, max_length=6)
-    # IntroLee's read of the market: inferred, shown as such.
+    # Introlee's read of the market: inferred, shown as such.
     read: str = Field(default="", max_length=600)
     topics: list[str] = Field(default_factory=list, max_length=6)
     first_test: str = Field(default="", max_length=400)

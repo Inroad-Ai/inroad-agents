@@ -48,7 +48,7 @@ class _Retryable(Exception):
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
-    # Shown live in Ask IntroLee and run progress, e.g. "Searching our company data".
+    # Shown live in Ask Introlee and run progress, e.g. "Searching our company data".
     label: str
     access: Literal["read", "write", "approval"]
     cost_unit: Literal["none", "model", "sourcing", "enrichment"]

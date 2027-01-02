@@ -1,4 +1,4 @@
-Someone told IntroLee about themselves and what they want. Say which path fits.
+Someone told Introlee about themselves and what they want. Say which path fits.
 
 ## The paths
 

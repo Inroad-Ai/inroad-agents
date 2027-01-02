@@ -1,4 +1,4 @@
-"""Ask IntroLee's reach-out flow, Boardy-style: research one company with its
+"""Ask Introlee's reach-out flow, Boardy-style: research one company with its
 steps streamed live, say who to contact and why from what was found, write the
 message, and keep it in Review only once the person approves. Never sends."""
 

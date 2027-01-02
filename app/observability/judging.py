@@ -1,4 +1,4 @@
-"""Runs the Ask IntroLee judge (evals/judge) when an admin starts it in the console.
+"""Runs the Ask Introlee judge (evals/judge) when an admin starts it in the console.
 
 It runs inside this process, not as a queued job: the keys an admin gives for a run stay in
 memory and are written nowhere. What is kept in Redis is progress only. If the process

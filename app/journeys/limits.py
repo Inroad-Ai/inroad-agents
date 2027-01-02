@@ -1,4 +1,4 @@
-"""What IntroLee does not do, and what it says instead. The model only names the kind of help
+"""What Introlee does not do, and what it says instead. The model only names the kind of help
 a goal needs; this list decides whether we give it. Taking a line out here is how a kind of
 help becomes served."""
 

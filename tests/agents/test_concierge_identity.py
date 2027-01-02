@@ -34,7 +34,7 @@ def test_hides_a_sentence_where_it_describes_itself(said):
 
 def test_keeps_the_rest_and_says_the_line_once():
     said = (
-        "I'm Claude, made by Anthropic. That's the AI model powering IntroLee on your end. "
+        "I'm Claude, made by Anthropic. That's the AI model powering Introlee on your end. "
         "Is there something I can help you with?"
     )
     assert hide_identity(said) == f"{REPLACEMENT} Is there something I can help you with?"
