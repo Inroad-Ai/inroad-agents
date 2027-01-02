@@ -1,5 +1,5 @@
 """A goal outside the four journeys gets a pipeline of its own: the model says what the
-goal needs, code builds the plan from the catalogue. What IntroLee does not do is decided by
+goal needs, code builds the plan from the catalogue. What Introlee does not do is decided by
 a list in code and said plainly."""
 
 from __future__ import annotations
@@ -180,7 +180,7 @@ async def test_wrong_shapes_from_the_model_are_cleaned_not_fatal(answers):
     validate_plan(made.plan, allow_handoff_only=True)
 
 
-# --- what IntroLee does not do ------------------------------------------------------
+# --- what Introlee does not do ------------------------------------------------------
 
 
 def test_every_need_but_finding_has_its_answer_in_code():

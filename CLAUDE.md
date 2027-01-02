@@ -1,8 +1,8 @@
 # introlee-agents
 
-The agent system behind IntroLee. A planner writes a plan for a goal over a fixed catalogue of
+The agent system behind Introlee. A planner writes a plan for a goal over a fixed catalogue of
 tested sub-agents. An executor runs the plan, a critic checks every result, and the planner
-re-plans when needed. Ask IntroLee (the Concierge) is the chat face of the same system.
+re-plans when needed. Ask Introlee (the Concierge) is the chat face of the same system.
 
 This repo is called only by `introlee-api`, which owns user data and is the only public API. It
 calls `introlee-api`, `introlee-sourcing` and `introlee-intelligence` with Ed25519 service tokens. It
@@ -64,7 +64,7 @@ place that writes SQL, `models.py` and `schemas.py` hold data shapes. Layering:
   or `repository`, `connectors`, `llm`, `prompts`. Never import another module's tables.
 - `agents`, `catalog`, `critic` and `executor` never import `router` modules.
 - `core` imports nothing from the rest of `app`.
-- Only `app/connectors/` makes HTTP calls to other IntroLee services.
+- Only `app/connectors/` makes HTTP calls to other Introlee services.
 
 ## Engineering standards
 

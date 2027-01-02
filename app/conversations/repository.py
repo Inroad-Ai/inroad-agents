@@ -1,4 +1,4 @@
-"""The only SQL for Ask IntroLee threads."""
+"""The only SQL for Ask Introlee threads."""
 
 from __future__ import annotations
 

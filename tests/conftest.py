@@ -25,6 +25,7 @@ from app.core.security.service_auth import get_service_auth
 from app.core.security.service_auth_keys import build_binding
 from app.core.settings import LLMProvider, settings
 from app.main import app
+from app.observability.config import config
 from tests.support.service_tokens import API, bearer, trusted
 
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", None})
@@ -46,6 +47,13 @@ def _no_keys(monkeypatch):
     monkeypatch.setattr(settings, "platform_llm_model", "gpt-6-luna")
     for role in ("concierge", "planner", "writer", "reader"):
         monkeypatch.setattr(settings, f"platform_model_{role}", "")
+
+
+@pytest.fixture(autouse=True)
+def _no_observability_writes(monkeypatch):
+    """Nothing is sent to LangSmith, whatever the developer's .env holds, unless a test
+    turns it on with a stand-in."""
+    monkeypatch.setattr(config, "langsmith_enabled", False)
 
 
 def _is_ip_literal(name: str) -> bool:

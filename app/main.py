@@ -26,7 +26,12 @@ from app.founder_brief.router import router as founder_brief_router
 from app.health.router import router as health_router
 from app.industry.router import router as industry_router
 from app.intake.router import router as intake_router
+from app.jobs.admin import router as scheduled_jobs_router
 from app.journey_recommendation.router import router as journey_recommendation_router
+from app.observability import judging
+from app.observability.router import evaluate_router
+from app.observability.router import router as observability_router
+from app.observability.writer import writer as observability_writer
 from app.outreach.router import router as outreach_router
 from app.projects.router import router as projects_router
 from app.reviews.router import router as reviews_router
@@ -52,6 +57,9 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
             RedisSettings.from_dsn(settings.redis_url), default_queue_name=settings.arq_queue_name
         )
         stack.push_async_callback(app.state.arq.aclose)
+        # Runs first on the way out: send what is still queued of the agent record.
+        stack.push_async_callback(observability_writer.aclose)
+        stack.push_async_callback(judging.stop)
         yield
     install_service_auth(None)
     await engine.dispose()
@@ -59,8 +67,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="IntroLee Agents",
-        description="The super agent, its sub-agents and Ask IntroLee.",
+        title="Introlee Agents",
+        description="The super agent, its sub-agents and Ask Introlee.",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -79,6 +87,9 @@ def create_app() -> FastAPI:
     app.include_router(industry_router)
     app.include_router(journey_recommendation_router)
     app.include_router(intake_router)
+    app.include_router(observability_router)
+    app.include_router(scheduled_jobs_router)
+    app.include_router(evaluate_router)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

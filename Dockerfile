@@ -14,6 +14,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
+# Only what the console's judge needs: evals/reports can hold chat text.
+COPY evals/__init__.py evals/record.py ./evals/
+COPY evals/judge ./evals/judge
 COPY alembic ./alembic
 COPY alembic.ini ./
 ENV PATH="/app/.venv/bin:${PATH}"

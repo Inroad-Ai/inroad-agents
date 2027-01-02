@@ -14,7 +14,11 @@ from typing import Any
 from redis.exceptions import RedisError
 
 from app.core.logging import exception_fields
+from app.observability.context import mark_job_error
+from app.observability.recorder import approval_asked
 from app.streaming.events import (
+    ApprovalRequired,
+    ErrorEvent,
     Event,
     MissionCompleted,
     MissionFailed,
@@ -62,6 +66,12 @@ class Emitter:
         return self._stream_key
 
     async def emit(self, event: Event) -> None:
+        # The job's record (app/observability) sees what the person sees: an error ends
+        # the job as failed, an approval request is a step of the job.
+        if isinstance(event, ErrorEvent):
+            mark_job_error(event.code)
+        elif isinstance(event, ApprovalRequired):
+            approval_asked(event.approval_id, event.block)
         # After one failure this emitter stops trying: an unreachable Redis
         # would otherwise cost every later event a full timeout.
         if self._broken:

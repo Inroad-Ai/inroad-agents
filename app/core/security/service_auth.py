@@ -41,6 +41,9 @@ class ServiceScope(StrEnum):
     CONVERSATIONS_WRITE = "conversations:write"
     EVENTS_WRITE = "events:write"
     USERS_DELETE = "users:delete"
+    OBSERVABILITY_READ = "observability:read"
+    # Start an evaluation: it costs money and sends chats to a model provider.
+    OBSERVABILITY_EVALUATE = "observability:evaluate"
 
 
 class InvalidServiceTokenError(Exception):

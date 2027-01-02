@@ -1,4 +1,4 @@
-"""One Ask IntroLee turn: build the person's context, run the Concierge graph on
+"""One Ask Introlee turn: build the person's context, run the Concierge graph on
 their thread, and emit every step as a live event. Approvals are carried out
 here once the person says yes."""
 
@@ -32,6 +32,8 @@ from app.llm.output import answered_by, text_of
 from app.llm.registry import LLMNotConfigured, resolve
 from app.llm.roles import AgentRole
 from app.memory import repository as memory_repository
+from app.observability.context import annotate_job
+from app.observability.recorder import JobSpec, observed_job
 from app.projects import service as projects_service
 from app.prompts.loader import load_prompt
 from app.runs import service as runs_service
@@ -111,6 +113,17 @@ def _system_prompt(
     ).text
 
 
+@observed_job(
+    "chat_turn",
+    lambda a: JobSpec(
+        user_id=a["user_id"],
+        thread_kind="chat",
+        thread_id=a["thread_id"],
+        turn_id=a["turn_id"],
+        input={"text": a["text"], "goal_id": a["goal_id"]},
+        goal_id=a["goal_id"],
+    ),
+)
 async def run_turn(
     state: Any,
     *,
@@ -170,6 +183,8 @@ async def _run_turn(
                 await emitter.emit(ErrorEvent(code="too_many_files"))
                 return None
             pack = await builder.build(db, connectors.api, user_id)
+            if focus_goal_id and (focus := pack.goal(focus_goal_id)):
+                annotate_job(goal_title=focus.get("title"))
             episodes = [
                 e.summary for e in await memory_repository.recent_episodes(db, user_id=user_id)
             ]
@@ -256,6 +271,10 @@ async def _keep_files(
     return await conversations_repository.files_for(db, user_id=user_id, thread_id=thread_id)
 
 
+@observed_job(
+    "chat_summary",
+    lambda a: JobSpec(user_id=a["user_id"], thread_kind="chat", thread_id=a["thread_id"]),
+)
 async def _remember_thread(
     user_id: uuid.UUID, thread_id: str, capability: str | None, messages: list[Any]
 ) -> None:
@@ -278,6 +297,17 @@ async def _remember_thread(
         await connectors.aclose()
 
 
+@observed_job(
+    "approval_decided",
+    lambda a: JobSpec(
+        user_id=a["user_id"],
+        thread_kind="chat",
+        thread_id=a["thread_id"],
+        turn_id=a["turn_id"],
+        approval_id=a["approval_id"],
+        input={"approve": a["approve"]},
+    ),
+)
 async def resume(
     state: Any,
     *,
@@ -394,7 +424,7 @@ async def _send_or_keep(
             body=payload["body"],
         )
     except SendRefused as exc:
-        why = SEND_REFUSALS.get(exc.code, "IntroLee could not send it.")
+        why = SEND_REFUSALS.get(exc.code, "Introlee could not send it.")
         return f"Not sent: {why} It waits in Review, so you can send it there once that's fixed."
     return (
         f"Sent to {name} from your Gmail. If there's no reply in 7 days, I'll ask you"

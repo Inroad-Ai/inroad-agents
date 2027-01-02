@@ -19,6 +19,7 @@ from app.files.schemas import ReadImagesIn, ReadImagesOut
 from app.llm.errors import failure_fields, key_rejected, request_refused
 from app.llm.registry import LLMNotConfigured, resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import JobSpec, observed_job
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/files", tags=["files"])
@@ -33,6 +34,15 @@ _NOT_READ = AppError("images_not_read", "The pictures could not be read", status
     "/read-images",
     response_model=ReadImagesOut,
     dependencies=[Depends(caller_for(ServiceScope.CONVERSATIONS_WRITE))],
+)
+@observed_job(
+    "read_images",
+    # Only how many: neither the pictures nor what they say is recorded.
+    lambda a: JobSpec(
+        user_id=a["body"].user_id,
+        thread_kind="files",
+        input={"pictures": len(a["body"].images)},
+    ),
 )
 async def read_images(body: ReadImagesIn) -> ReadImagesOut:
     connectors = build_connectors(body.capability)

@@ -7,6 +7,7 @@ from typing import Any
 
 from app.connectors.base import ConnectorUnavailable
 from app.connectors.inroad_api.client import InroadApiClient
+from app.observability.context import remember_identity
 
 READ, WRITE = "tools:read", "tools:write"
 
@@ -74,7 +75,12 @@ class InroadApi:
         return response.json() if response.content else None
 
     async def context(self, user_id: uuid.UUID) -> dict[str, Any]:
-        return await self._json("GET", f"/internal/v1/users/{user_id}/context", scope=READ)
+        data = await self._json("GET", f"/internal/v1/users/{user_id}/context", scope=READ)
+        # Name and email are only for the observability rows (app/observability). They
+        # are taken out here, so no agent or prompt ever sees them.
+        if isinstance(data, dict):
+            remember_identity(user_id, data.pop("user", None))
+        return data
 
     async def llm_choice(self, user_id: uuid.UUID, purpose: str) -> dict[str, Any]:
         return await self._json(

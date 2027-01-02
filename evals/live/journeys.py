@@ -10,7 +10,7 @@ Run from inroad-api (it uses inroad-api's code to create users and sign in):
 
 Each person: an account and profile, the recommender asked to route their
 sentence, the goal made through the goal route (which starts its research),
-one Ask IntroLee research question, and then a score:
+one Ask Introlee research question, and then a score:
 
 - routed: the recommender picked the expected path;
 - plan: status, research sessions, grounded findings, whether live search was down;

@@ -21,7 +21,9 @@ from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import ValidationError
 
+from app.agents.concierge.identity import IdentityGuard, hide_identity
 from app.llm.output import text_of
+from app.observability.callback import watch_tools
 from app.streaming.emitter import Emitter
 from app.streaming.events import MessageDelta
 
@@ -87,6 +89,17 @@ def _read_so_far(messages: Sequence[BaseMessage]) -> list[str]:
     ]
 
 
+def _kept(message: BaseMessage) -> BaseMessage:
+    """The answer as the thread keeps it, with the same sentences hidden as were streamed."""
+    if not isinstance(message, AIMessage) or message.tool_calls:
+        return message
+    text = text_of(message)
+    hidden = hide_identity(text)
+    if hidden == text:
+        return message
+    return message.model_copy(update={"content": hidden})
+
+
 def build_graph(
     model: BaseChatModel,
     tools: list[BaseTool],
@@ -97,6 +110,7 @@ def build_graph(
 ) -> Any:
     """`seen`, when given, is kept filled with what this chat has read, for its tools."""
     tool_map = {t.name: t for t in tools}
+    watch_tools(tools)
     bound = model.bind_tools(tools)
 
     async def agent(state: MessagesState) -> dict[str, Any]:
@@ -105,12 +119,16 @@ def build_graph(
         # One system message only: some providers refuse a second one mid-conversation.
         head = SystemMessage(f"{system}\n\n{WRAP_UP}" if spent else system)
         caller: Any = model if spent else bound
+        guard = IdentityGuard()
         async for chunk in caller.astream([head, *recent(state["messages"])]):
             full = chunk if full is None else full + chunk
-            text = text_of(chunk)
+            text = guard.feed(text_of(chunk))
             if text:
                 await emitter.emit(MessageDelta(text=text))
-        return {"messages": [message_chunk_to_message(full) if full else AIMessage("")]}
+        rest = guard.flush()
+        if rest:
+            await emitter.emit(MessageDelta(text=rest))
+        return {"messages": [_kept(message_chunk_to_message(full)) if full else AIMessage("")]}
 
     async def run_tools(state: MessagesState) -> dict[str, Any]:
         last = state["messages"][-1]

@@ -16,6 +16,7 @@ from typing import Any
 from redis.asyncio import Redis
 
 from app.core.logging import exception_fields
+from app.observability.context import mark_job_error
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,9 @@ def _key(job_id: str) -> str:
 
 
 async def _set(redis: Redis, job_id: str, user_id: uuid.UUID, **fields: Any) -> None:
+    if fields.get("status") == "failed":
+        # Shown as a failed run in the admin panel (app/observability), not only here.
+        mark_job_error(str(fields.get("error") or "failed"))
     await redis.set(_key(job_id), json.dumps({"user_id": str(user_id), **fields}), ex=TTL_SECONDS)
 
 

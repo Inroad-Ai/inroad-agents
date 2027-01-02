@@ -3,7 +3,7 @@ new matches when the last search is a week old and ask for the day's drafts.
 The top goal gets more of the day's drafts. Sent messages that went quiet
 get a written follow-up the person approves in that day's review thread;
 nothing is sent without that approval. Every goal leaves an episode, so Ask
-IntroLee can tell the person what was done."""
+Introlee can tell the person what was done."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from app.conversations import approvals
 from app.conversations import repository as conversations_repository
 from app.core.logging import exception_fields
 from app.memory import repository as memory_repository
+from app.observability.recorder import JobSpec, observed_job
 from app.reviews import watcher
 from app.runs import repository as runs_repository
 from app.runs import service as runs_service
@@ -45,6 +46,7 @@ def review_thread_id(user_id: uuid.UUID, day: date) -> str:
     return str(uuid.uuid5(_REVIEW_THREADS, f"{user_id}:{day.isoformat()}"))
 
 
+@observed_job("daily_review", lambda a: JobSpec(user_id=a["user_id"], thread_kind="review"))
 async def review(
     db: AsyncSession,
     arq: Any,

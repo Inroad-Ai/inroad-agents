@@ -37,6 +37,7 @@ from app.llm.budget import BudgetExceeded, LLMBudget
 from app.llm.factory import build_chat_model
 from app.llm.registry import resolve
 from app.llm.roles import AgentRole
+from app.observability.callback import watch_tools
 from app.prompts.loader import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -473,6 +474,7 @@ async def _loop(
     model: BaseChatModel, session: _Session, system: str, objective: str, opening: str | None
 ) -> None:
     tools = {t.name: t for t in session.tools()}
+    watch_tools(tools.values())
     bound = model.bind_tools(list(tools.values()))
     messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(objective)]
     if opening:
