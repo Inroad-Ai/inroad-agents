@@ -125,7 +125,7 @@ def job_seeker_run(goal: dict[str, Any], profile: dict[str, Any]) -> PlanSpec:
             MissionSpec(id="m1", agent="job_search", brief={}),
             MissionSpec(id="m2", agent="job_saver", brief={}, after=["m1"]),
         ],
-        rationale="Job search, run by IntroLee's own search",
+        rationale="Job search, run by Introlee's own search",
     )
 
 

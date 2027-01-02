@@ -1,6 +1,6 @@
-# The Ask IntroLee judge
+# The Ask Introlee judge
 
-A second model reads finished Ask IntroLee turns and says whether each was good, and why.
+A second model reads finished Ask Introlee turns and says whether each was good, and why.
 Both finished and failed turns are read: "done" only means the turn did not crash.
 
 ## Run it

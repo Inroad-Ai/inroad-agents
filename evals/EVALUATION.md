@@ -1,10 +1,10 @@
 # Live evaluation: 14 and 15 December 2026
 
-Six people run through the whole stack (`evals/live/scenarios.py`) with the real model (OpenAI `gpt-4o-mini`) over our real data. Each person gets an account, a profile, one goal, two Ask IntroLee turns with every approval accepted, and one goal run. Job seekers' runs are handed off from introlee-api; founders run as agents plans. Raw results for each run go to `evals/reports/` (not committed).
+Six people run through the whole stack (`evals/live/scenarios.py`) with the real model (OpenAI `gpt-4o-mini`) over our real data. Each person gets an account, a profile, one goal, two Ask Introlee turns with every approval accepted, and one goal run. Job seekers' runs are handed off from introlee-api; founders run as agents plans. Raw results for each run go to `evals/reports/` (not committed).
 
 ## What works end to end (final run)
 
-| Case | Plan | Kept / saved | Best results | Ask IntroLee |
+| Case | Plan | Kept / saved | Best results | Ask Introlee |
 |---|---|---|---|---|
 | Backend engineer, payments, London, remote | completed (planner) | 1 / 1 | andela.com 75 (company fits, hiring) | tools ran; 5 facts remembered |
 | ML engineer, Karachi, remote | completed (planner) | 1 / 1 | metropolis.io 85 (role match: Staff ML Engineer) | tools ran |
@@ -53,7 +53,7 @@ Across all runs in the shared database:
 
 ## Goals outside the four journeys
 
-17 invented people (`evals/journeys/people.json`) whose goals fit none of the four journeys: freelance clients, a farm pilot partner, choosing a masters, raising money, and seven goals IntroLee does not serve. Each goal is planned for real with the platform model (`gpt-6-luna`), three times. Four people also have frozen pages, and their company search and research run on those. The people search and the writers run in introlee-api, so this check only sees that they are planned.
+17 invented people (`evals/journeys/people.json`) whose goals fit none of the four journeys: freelance clients, a farm pilot partner, choosing a masters, raising money, and seven goals Introlee does not serve. Each goal is planned for real with the platform model (`gpt-6-luna`), three times. Four people also have frozen pages, and their company search and research run on those. The people search and the writers run in introlee-api, so this check only sees that they are planned.
 
 | | Passed |
 |---|---|

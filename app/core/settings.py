@@ -14,7 +14,7 @@ _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 # "xai" is Grok, made by xAI. "groq" is Groq, a different company that hosts open models.
 # Also the order they stand in for each other. Groq and ModelScope come last: Groq's free
-# plan takes 8,000 tokens a minute, and one Ask IntroLee question is about 10,000.
+# plan takes 8,000 tokens a minute, and one Ask Introlee question is about 10,000.
 LLMProvider = Literal["openai", "gemini", "xai", "claude", "groq", "modelscope"]
 
 # The only OpenAI models agents run, on the platform key or a user's own.

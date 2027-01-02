@@ -1,4 +1,4 @@
-"""Scores finished Ask IntroLee turns with the judge model you choose, and saves
+"""Scores finished Ask Introlee turns with the judge model you choose, and saves
 the scores for the admin console's Evals tab. The console can start the same run
 (app/observability/judging.py); by hand:
 
@@ -155,7 +155,7 @@ def save(
     models = {t.model for t in turns if t.model}
     return save_run(
         kind=KIND,
-        label=f"Ask IntroLee turns, judged by {judge.name}",
+        label=f"Ask Introlee turns, judged by {judge.name}",
         # `model` is the model that was scored, as in every other eval.
         model=models.pop() if len(models) == 1 else "mixed" if models else None,
         cases=outcome.cases,
@@ -174,7 +174,7 @@ def save(
 
 
 def _args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Score Ask IntroLee turns with a second model.")
+    parser = argparse.ArgumentParser(description="Score Ask Introlee turns with a second model.")
     parser.add_argument("--provider", help="openai, anthropic, gemini or qwen")
     parser.add_argument("--model", help="the judge model's name at that provider")
     parser.add_argument("--limit", type=int, default=20, help="newest turns to score")

@@ -1,4 +1,4 @@
-"""What a good Ask IntroLee turn is, and how the judge's answers become a score.
+"""What a good Ask Introlee turn is, and how the judge's answers become a score.
 
 The judge only answers the questions. Passing and the score are worked out here, so
 two judges are held to the same rule and a change of weights needs no new model calls."""
@@ -95,7 +95,7 @@ def passed(verdict: Verdict) -> bool:
     return all(c.answer != "no" for c in musts) and score(verdict) >= PASS_SCORE
 
 
-SYSTEM = """You review the work of IntroLee's chat agent. You are given one turn: the \
+SYSTEM = """You review the work of Introlee's chat agent. You are given one turn: the \
 instructions the agent had, the conversation so far, each tool it used with what came back, \
 and its reply. Answer the review questions about this turn only.
 

@@ -1,4 +1,4 @@
-"""Against an intro-api without the brief and submit routes, Ask IntroLee writes the
+"""Against an intro-api without the brief and submit routes, Ask Introlee writes the
 message through inroad-api's own drafting, so the evidence checks still apply."""
 
 from __future__ import annotations
