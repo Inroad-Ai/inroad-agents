@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.fit_judge.agent import country_of
 from app.connectors.base import ConnectorUnavailable
 from app.core.logging import exception_fields
+from app.observability.recorder import JobSpec, observed_job
 from app.projects import repository
 from app.projects.models import Project
 from app.runs import repository as runs_repository
@@ -89,6 +90,15 @@ async def create(
     return project
 
 
+@observed_job(
+    "project_step",
+    lambda a: JobSpec(
+        user_id=a["project"].user_id,
+        thread_kind="project",
+        thread_id=str(a["project"].id),
+        input={"step": a["project"].step},
+    ),
+)
 async def advance(
     db: AsyncSession, log: EventLog, redis: Any, api: Any, sourcing: Any, project: Project
 ) -> Outcome:

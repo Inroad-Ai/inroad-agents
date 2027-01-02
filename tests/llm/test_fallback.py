@@ -19,6 +19,8 @@ from app.core.settings import settings
 from app.llm.factory import build_chat_model, structured
 from app.llm.output import answered_by, text_of
 from app.llm.registry import ModelChoice
+from app.observability.config import config
+from app.observability.writer import writer
 
 FIRST = "Qwen/first"
 SECOND = "grok-second"
@@ -174,3 +176,53 @@ async def test_without_a_fallback_the_error_is_raised(provider):
     with pytest.raises(openai.AuthenticationError):
         await build_chat_model(_choice(fallback=False)).ainvoke("hi")
     assert provider.asked == [FIRST]
+
+
+@pytest.fixture
+def recorded(monkeypatch) -> list[dict[str, Any]]:
+    """What the observability recorder saves (app/observability)."""
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr(config, "langsmith_enabled", True)
+    monkeypatch.setattr(config, "langsmith_envs", ["development"])
+    monkeypatch.setattr(settings, "env", "development")
+    monkeypatch.setattr(writer, "call", rows.append)
+    return rows
+
+
+def _told(rows: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    return [(r["provider"], r["model"], r["status"]) for r in rows]
+
+
+@pytest.mark.parametrize("how", ["asked", "streamed", "structured"])
+async def test_each_attempt_is_recorded_once_under_the_provider_that_made_it(
+    provider, recorded, how
+):
+    provider.status[FIRST] = 429
+    if how == "structured":
+        await structured(_choice(), Answer).ainvoke("hi")
+    elif how == "streamed":
+        bound = build_chat_model(_choice()).bind_tools([look_up])
+        assert [chunk async for chunk in bound.astream("hi")]
+    else:
+        await build_chat_model(_choice()).ainvoke("hi")
+    assert _told(recorded) == [
+        ("modelscope", FIRST, "rate_limited"),
+        ("xai", SECOND, "ok"),
+    ]
+
+
+async def test_a_stream_that_fails_inside_is_recorded_as_failed(provider, recorded):
+    provider.breaks_after[FIRST] = ""
+    assert [chunk async for chunk in build_chat_model(_choice()).astream("hi")]
+    assert _told(recorded) == [("modelscope", FIRST, "rate_limited"), ("xai", SECOND, "ok")]
+
+
+async def test_a_fallbacks_answer_that_does_not_fit_is_recorded_once_as_invalid(provider, recorded):
+    provider.status[FIRST] = 503
+    provider.arguments = '{"count": "many"}'
+    with pytest.raises(ValidationError):
+        await structured(_choice(), Answer).ainvoke("hi")
+    assert _told(recorded) == [
+        ("modelscope", FIRST, "error"),
+        ("xai", SECOND, "invalid_output"),
+    ]

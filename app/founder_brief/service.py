@@ -18,6 +18,7 @@ from app.agents.market_mapper import agent as market_mapper
 from app.core.logging import exception_fields
 from app.core.steps import StepLog, counted
 from app.founder_brief.partners import SEARCH_LIMIT, maker_of, partner
+from app.observability.context import mark_job_error
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,9 @@ def _latest_key(user_id: uuid.UUID, goal_id: uuid.UUID) -> str:
 
 
 async def _set(redis: Redis, key: str, user_id: uuid.UUID, ttl: int, **fields: Any) -> None:
+    if fields.get("status") == "failed":
+        # Shown as a failed run in the admin panel (app/observability), not only here.
+        mark_job_error(str(fields.get("error") or "failed"))
     await redis.set(key, json.dumps({"user_id": str(user_id), **fields}), ex=ttl)
 
 

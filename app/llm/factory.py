@@ -22,6 +22,7 @@ from app.core.settings import OPENAI_MODELS, settings
 from app.llm.errors import failure_fields
 from app.llm.output import text_of
 from app.llm.registry import LLMNotConfigured, ModelChoice
+from app.observability.callback import ModelCallRecorder
 
 logger = logging.getLogger(__name__)
 
@@ -128,13 +129,20 @@ def build_chat_model(choice: ModelChoice) -> BaseChatModel:
     return cast(BaseChatModel, _with_fallbacks(choice, _chat_model))
 
 
-def _chat_model(choice: ModelChoice, max_retries: int) -> BaseChatModel:
+def _recorder(choice: ModelChoice) -> ModelCallRecorder:
+    """Saves each call of this one provider (app/observability). Read only."""
+    return ModelCallRecorder(choice.provider, choice.model, choice.source, choice.role)
+
+
+def _chat_model(
+    choice: ModelChoice, max_retries: int, recorder: ModelCallRecorder | None = None
+) -> BaseChatModel:
     kwargs: dict[str, Any] = {
         "model_provider": _PROVIDERS[choice.provider],
         "api_key": choice.api_key.get_secret_value(),
         "timeout": settings.llm_timeout_seconds,
         "max_retries": max_retries,
-        "callbacks": [_LogFailure(choice)],
+        "callbacks": [_LogFailure(choice), recorder or _recorder(choice)],
     }
     if choice.provider == "openai":
         if choice.model not in OPENAI_MODELS:
@@ -166,8 +174,13 @@ def structured(choice: ModelChoice, schema: type[BaseModel]) -> Runnable[Any, An
     """A model that answers with `schema`, the right way for its provider."""
 
     def build(each: ModelChoice, max_retries: int) -> Runnable[Any, Any]:
-        return _chat_model(each, max_retries).with_structured_output(
-            schema, method=structured_method(each.provider)
+        # The same recorder on the chain lets it save a reply that fails the schema as
+        # invalid_output; it is one handler, so each call is still saved once.
+        recorder = _recorder(each)
+        return (
+            _chat_model(each, max_retries, recorder)
+            .with_structured_output(schema, method=structured_method(each.provider))
+            .with_config(callbacks=[recorder])
         )
 
     return cast(Runnable[Any, Any], _with_fallbacks(choice, build))

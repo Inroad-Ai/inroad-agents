@@ -18,6 +18,8 @@ from tenacity import (
 )
 
 from app.core.security.service_tokens import TokenProvider
+from app.observability import redact
+from app.observability.recorder import step
 
 # A gateway error or a read timeout can arrive after the callee acted, so only
 # idempotent calls retry on them. 429, 503 and a failed connect mean the
@@ -93,6 +95,43 @@ class ServiceClient:
     ) -> httpx.Response:
         """`idempotent=True` for a POST the callee de-duplicates (e.g. by request id).
         `timeout` replaces the client's own for this one call."""
+        # Saved as a step of the current job (app/observability): where it went, what it
+        # sent and what came back, with secret fields hidden and long data cut. A read of a
+        # person's model key keeps only a note, never the answer.
+        async with step(
+            "data_call",
+            f"{self._audience} {method.upper()} {path}",
+            input=lambda: redact.sent(params, json),
+        ) as call:
+            response = await self._send(
+                method,
+                path,
+                scope=scope,
+                json=json,
+                params=params,
+                idempotent=idempotent,
+                headers=headers,
+                timeout=timeout,
+            )
+            call.output = lambda: redact.got_back(
+                response, model_key=redact.reads_model_key(path, scope)
+            )
+            if response.status_code >= 400:
+                call.failed = f"http_{response.status_code}"
+            return response
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        scope: str,
+        json: Any,
+        params: dict[str, Any] | None,
+        idempotent: bool | None,
+        headers: dict[str, str] | None,
+        timeout: float | None,
+    ) -> httpx.Response:
         _check_path(path)
         if not self._base_url:
             raise ConnectorUnavailable(f"{self._audience} is not configured")

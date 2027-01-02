@@ -19,7 +19,10 @@ from app.main import app
 from app.memory.models import Episode, MemoryFact
 from app.projects.models import Project
 from app.runs.models import Artifact, Mission, Plan
+from tests.observability.conftest import langsmith
 from tests.support.service_tokens import Issuer, bearer
+
+__all__ = ["langsmith"]
 
 TABLES = (
     Plan,
@@ -140,3 +143,29 @@ async def test_failed_checkpoint_delete_keeps_rows_for_retry(db_session):
     with pytest.raises(OSError):
         await service.erase(db_session, _FailingSaver(), user)  # type: ignore[arg-type]
     assert await _counts(db_session, user) == [1] * len(TABLES)
+
+
+async def test_their_agent_record_is_deleted_from_langsmith_first(
+    db_session, saver, langsmith, monkeypatch
+):
+    from app.core.errors import AppError
+    from app.observability.recorder import JobSpec, job
+    from app.observability.writer import writer
+    from app.users import service
+
+    gone, kept = uuid.uuid4(), uuid.uuid4()
+    for user in (gone, kept):
+        await _seed(db_session, user, f"t-{user}")
+        async with job("chat_turn", JobSpec(user_id=user)):
+            pass
+    await writer.flush()
+
+    langsmith.fail = ConnectionError("down")
+    with pytest.raises(AppError):
+        await service.erase(db_session, saver, gone)
+    assert await _counts(db_session, gone) == [1] * len(TABLES)  # kept for the next try
+
+    langsmith.fail = None
+    await service.erase(db_session, saver, gone)
+    assert await _counts(db_session, gone) == [0] * len(TABLES)
+    assert {langsmith.of(r)["user_id"] for r in langsmith.stored.values()} == {str(kept)}

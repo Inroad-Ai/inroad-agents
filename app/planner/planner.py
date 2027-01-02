@@ -16,11 +16,21 @@ from app.llm.errors import failure_fields
 from app.llm.factory import structured
 from app.llm.registry import KeyResolver, resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import observed_step
 from app.prompts.loader import load_prompt
 
 logger = logging.getLogger(__name__)
 
 
+@observed_step(
+    "agent",
+    "planner",
+    output=lambda made: {
+        "planner": made[1],
+        "fell_back_to_playbook": made[1] == "playbook",
+        "missions": [m.agent for m in made[0].missions],
+    },
+)
 async def make_plan(
     user_id: uuid.UUID,
     goal: dict[str, Any],

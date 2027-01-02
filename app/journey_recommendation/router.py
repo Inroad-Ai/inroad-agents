@@ -17,6 +17,7 @@ from app.core.security.dependencies import caller_for
 from app.core.security.service_auth import ServiceScope
 from app.llm.registry import resolve
 from app.llm.roles import AgentRole
+from app.observability.recorder import JobSpec, observed_job
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/journey-recommendation", tags=["journey-recommendation"])
@@ -38,6 +39,15 @@ class RecommendIn(BaseModel):
 
 
 @router.post("", dependencies=[Depends(caller_for(ServiceScope.PLANS_READ))])
+@observed_job(
+    "journey_recommendation",
+    lambda a: JobSpec(
+        user_id=a["body"].user_id,
+        thread_kind="recommend",
+        # Never the capability: it is a credential.
+        input=a["body"].model_dump(exclude={"capability"}),
+    ),
+)
 async def recommend(body: RecommendIn) -> dict[str, Any]:
     tools = build_tools(body.capability)
     try:

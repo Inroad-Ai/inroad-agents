@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from app.core.settings import LLMProvider, settings
 from app.llm.roles import AgentRole
+from app.observability.callback import blocked_call
 
 
 class LLMNotConfigured(RuntimeError):
@@ -25,6 +26,8 @@ class ModelChoice:
     source: Literal["platform", "user"]
     # Tried in order when this one fails. Always empty for a user's own key.
     fallbacks: tuple[ModelChoice, ...] = ()
+    # The agent role it was chosen for, saved with each call (app/observability).
+    role: str | None = field(default=None, compare=False)
 
     def __str__(self) -> str:
         return f"{self.provider}:{self.model} ({self.source})"
@@ -64,9 +67,17 @@ def platform_choice(role: AgentRole | None = None) -> ModelChoice:
         choices += [_on_platform_key(p) for p in get_args(LLMProvider) if p != selected]
     usable = [c for c in choices if c]
     if not usable:
+        blocked_call("not_configured", role=role.value if role else None, provider=selected)
         raise LLMNotConfigured(f"No platform key for {selected}")
-    return replace(usable[0], fallbacks=tuple(usable[1:]))
+    choice = replace(usable[0], fallbacks=tuple(usable[1:]))
+    return _for_role(choice, role) if role else choice
+
+
+def _for_role(choice: ModelChoice, role: AgentRole) -> ModelChoice:
+    """The choice marked with its role, and every fallback behind it too."""
+    fallbacks = tuple(replace(c, role=role.value) for c in choice.fallbacks)
+    return replace(choice, role=role.value, fallbacks=fallbacks)
 
 
 async def resolve(user_id: uuid.UUID, role: AgentRole, resolver: KeyResolver) -> ModelChoice:
-    return await resolver.user_choice(user_id, role) or platform_choice(role)
+    return _for_role(await resolver.user_choice(user_id, role) or platform_choice(role), role)

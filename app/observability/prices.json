@@ -1,0 +1,6 @@
+{
+  "note": "US dollars per million tokens, keyed provider:model. Check against each provider's price page before release; a model not listed gets no cost.",
+  "models": {
+    "openai:gpt-4o-mini": {"input": 0.15, "cached_input": 0.075, "output": 0.60}
+  }
+}

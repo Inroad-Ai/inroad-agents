@@ -25,6 +25,8 @@ from app.executor.budget import MAX_ROUNDS, RunBudget
 from app.executor.runner import run_plan
 from app.journeys.limits import LIMITS, Limit
 from app.memory import repository as memory_repository
+from app.observability.context import annotate_job, chat_thread
+from app.observability.recorder import JobSpec, observed_job, observed_step
 from app.planner import sessions
 from app.planner.journey import GENERAL, plan_journey
 from app.planner.planner import make_plan
@@ -63,12 +65,16 @@ async def start(
         goal_intent_version=None,
     )
     await db.commit()
+    # Passed only when set: a worker still on the older code does not know it.
+    chat = chat_thread()
+    parent: dict[str, Any] = {"parent_thread_id": chat} if chat else {}
     await arq.enqueue_job(
         "run_plan_job",
         str(plan.id),
         str(user_id),
         Capability.wrap(capability),
         request,
+        **parent,
         _job_id=f"plan:{plan.id}",
     )
     return plan.id
@@ -297,6 +303,7 @@ async def _past(
     return "\n".join(f"- {e.summary}" for e in episodes[:3]), list(dict.fromkeys(earlier))
 
 
+@observed_step("agent", "review_rounds", output=lambda plan: {"missions": len(plan.missions)})
 async def _more_rounds(
     db: AsyncSession,
     *,
@@ -448,6 +455,18 @@ async def _quietly(step: str, fn: Any) -> None:
         logger.warning(f"plan.cleanup_failed.{step}", extra={"extra_fields": exception_fields(exc)})
 
 
+@observed_job(
+    "goal_run",
+    lambda a: JobSpec(
+        user_id=a["user_id"],
+        thread_kind="plan",
+        thread_id=str(a["plan_id"]),
+        plan_id=a["plan_id"],
+        input={"request": a["request"]},
+        parent_thread_id=a["parent_thread_id"],
+    ),
+    result=lambda status: "plan_failed" if status == "failed" else None,
+)
 async def execute(
     db: AsyncSession,
     log: EventLog,
@@ -456,8 +475,10 @@ async def execute(
     user_id: uuid.UUID,
     capability: str | None = None,
     request: str | None = None,
+    parent_thread_id: str | None = None,
 ) -> str:
-    """Runs one plan end to end and returns its final status."""
+    """Runs one plan end to end and returns its final status.
+    `parent_thread_id` is the chat that started it, for observability only."""
     row = await repository.get_plan(db, user_id=user_id, plan_id=plan_id)
     if row is None or row.status != "pending":
         return "skipped"
@@ -474,6 +495,7 @@ async def execute(
             error_code = "goal_not_found"
             raise LookupError("goal not found")
         journey = str(goal.get("journey") or "")
+        annotate_job(journey=journey, goal_id=goal_id, goal_title=goal.get("title"))
         if api_run_id is None and request is None and journey in _OPENS_RUNS and goal_id:
             api_run_id = await _open_search(
                 db,
