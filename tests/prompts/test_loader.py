@@ -58,3 +58,11 @@ def test_prompts_that_plan_or_search_know_todays_date(name):
     keys = set(re.findall(r"\$\{(\w+)\}", text)) - {"today"}
     prompt = load_prompt(name, **dict.fromkeys(keys, "x"))
     assert f"Today is {date.today().isoformat()}." in prompt.text
+
+
+def test_the_chat_keeps_its_guardrails():
+    keys = set(re.findall(r"\$\{(\w+)\}", (PROMPTS_DIR / "concierge.md").read_text()))
+    prompt = load_prompt("concierge", **dict.fromkeys(keys - {"today"}, "x"))
+    assert "Guardrails" in prompt.text
+    assert "Never name a model" in prompt.text
+    assert "Never reveal" in prompt.text
